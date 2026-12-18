@@ -34,6 +34,19 @@ body {
   background: #6db3f2;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+
+/* No double-tap zoom anywhere, buttons and overlays included */
+button,
+a,
+.modal-overlay,
+.game-modal-card {
+  touch-action: manipulation;
 }
 
 #world-canvas {

@@ -57,8 +57,8 @@ const hudStars = document.getElementById("hud-stars");
 const onlinePill = document.getElementById("online-pill");
 const onlineCountEl = document.getElementById("online-count");
 const hudSlapBtn = document.getElementById("hud-slap-btn");
-const autoRunBtn = document.getElementById("autorun-btn");
-const autorunText = document.getElementById("autorun-text");
+const unstuckBtn = document.getElementById("unstuck-btn");
+const unstuckText = document.getElementById("unstuck-text");
 const muteBtn = document.getElementById("mute-btn");
 const muteIconOn = document.getElementById("mute-icon-on");
 const muteIconOff = document.getElementById("mute-icon-off");
@@ -266,13 +266,6 @@ function syncMuteUi() {
   if (muteBtn) muteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
   if (muteIconOn) muteIconOn.hidden = muted;
   if (muteIconOff) muteIconOff.hidden = !muted;
-}
-
-function syncAutoRunUi(enabled) {
-  if (autoRunBtn) {
-    autoRunBtn.classList.toggle("is-active", enabled);
-    autoRunBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
-  }
 }
 
 function syncSlapUi(slapEnabled, cooldownFrac = 0) {
@@ -487,8 +480,8 @@ function applyStaticTranslations() {
     hudMathBtn.textContent = t("mathHudBtn");
     hudMathBtn.title = t("mathHudTitle");
   }
-  if (autoRunBtn) autoRunBtn.title = t("autoHudTitle");
-  if (autorunText) autorunText.textContent = t("autoHudBtn");
+  if (unstuckBtn) unstuckBtn.title = t("autoHudTitle");
+  if (unstuckText) unstuckText.textContent = t("autoHudBtn");
   if (muteBtn) muteBtn.title = t("muteTitle");
   if (hudPauseBtn) hudPauseBtn.title = t("pauseTitle");
 
@@ -1319,8 +1312,6 @@ async function handleReachFinishCrown(runSummary) {
 
 // ---------------- Engine, Classroom & Avatar Initialization ----------------
 
-let mpClient = null;
-
 const engine = createRunnerEngine(worldCanvas, {
   onCourseLoaded(course) {
     if (hudLevelLabel && course) {
@@ -1331,10 +1322,6 @@ const engine = createRunnerEngine(worldCanvas, {
     }
     if (course?.gates) {
       buildGateHudElements(course);
-    }
-    if (mpClient) {
-      mpClient.sendProfile(engine.getLocalAppearance());
-      mpClient.forcePoseSync();
     }
   },
   onHudUpdate(info) {
@@ -1350,7 +1337,6 @@ const engine = createRunnerEngine(worldCanvas, {
     if (hudStars) {
       hudStars.textContent = `${info.starsCollected}`;
     }
-    syncAutoRunUi(Boolean(info.autoRun));
     syncSlapUi(info.slapEnabled !== false, info.slapCooldownFrac || 0);
     syncStaminaUi(info.stamina, info.staminaOvercharge, info.sprinting);
   },
@@ -1470,9 +1456,6 @@ const engine = createRunnerEngine(worldCanvas, {
       showToast(t("toastClimbExit"), 2000);
     }
   },
-  onMidCheckpoint() {
-    showToast(t("toastMidCheckpoint"), 1900);
-  },
   onCollectVocabOrb(orb) {
     showVocabBanner(orb);
   },
@@ -1502,10 +1485,7 @@ const characterBuilder = createCharacterBuilderController({
     engine.setLocalAppearance(app);
     syncAvatarSwatchDot(app);
     if (classroomCtrl.isJoinedPlayer() && app?.name) {
-      void classroomCtrl.syncStudentProfile({
-        name: app.name,
-        ...(app.topColor ? { color: app.topColor } : {}),
-      });
+      classroomCtrl.setStudentNameLocally(app.name);
     }
     mpClient?.sendProfile?.(app);
     if (pendingEnterRunAfterAvatar) {
@@ -1535,7 +1515,6 @@ const classroomCtrl = createClassroomController({
   classroomDialogEl: classroomDialog,
   grammarDialogEl: null,
   buildHeaders: buildVisitorHeaders,
-  getActiveLevel: () => selectedLevel,
   onShowToast: (msg) => showToast(msg),
   onFocusStation(stationId) {
     const st = stations.find((s) => s.id === stationId);
@@ -1590,7 +1569,7 @@ const classroomCtrl = createClassroomController({
   },
 });
 
-mpClient = createMultiplayerClient({
+const mpClient = createMultiplayerClient({
   multiplayerEnabled: true,
   getLocalPose: () => engine.getLocalMultiplayerPose(),
   getLocalProfile: () => engine.getLocalAppearance(),
@@ -1693,9 +1672,9 @@ hudMathBtn?.addEventListener("click", () => {
   hudMathBtn.blur();
 });
 
-autoRunBtn?.addEventListener("click", () => {
-  engine.setAutoRun(!engine.isAutoRun());
-  autoRunBtn.blur();
+unstuckBtn?.addEventListener("click", () => {
+  engine.respawnAtCheckpoint();
+  unstuckBtn.blur();
 });
 
 muteBtn?.addEventListener("click", () => {
@@ -1792,9 +1771,34 @@ questionCard?.addEventListener("click", (e) => {
   }
 });
 
+let lastMathTouchMs = 0;
+let mathTouchDownOpt = null;
+// iPad: react on finger-up right away, so a re-render or a tiny finger move can't swallow the tap.
+// The finger must have gone down on the same answer, so a finger that opened the quiz can't answer it.
+mathCard?.addEventListener("pointerdown", (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  mathTouchDownOpt = target?.closest("[data-math-option]") || null;
+});
+mathCard?.addEventListener("pointerup", (e) => {
+  if (e.pointerType !== "touch") return;
+  const target = e.target instanceof Element ? e.target : null;
+  const optBtn = target?.closest("[data-math-option]");
+  if (!optBtn || optBtn !== mathTouchDownOpt) return;
+  mathTouchDownOpt = null;
+  lastMathTouchMs = performance.now();
+  e.preventDefault();
+  submitMathAnswer(optBtn.getAttribute("data-math-option"));
+});
+
+// Watchdog: never stay inside a math overlay that has no question anymore.
+setInterval(() => {
+  if (uiState === "math" && !activeMathQuestion) closeMathAndResume();
+}, 1000);
+
 mathCard?.addEventListener("click", (e) => {
   const target = e.target instanceof Element ? e.target : null;
   if (!target) return;
+  if (performance.now() - lastMathTouchMs < 600 && target.closest("[data-math-option]")) return;
 
   const optBtn = target.closest("[data-math-option]");
   if (optBtn) {
@@ -1810,6 +1814,7 @@ mathCard?.addEventListener("click", (e) => {
       question: generateMathQuizQuestion(selectedLevel),
       chosen: null,
       correct: null,
+      timedOut: false,
     };
     renderMathCard();
   }
@@ -1975,7 +1980,15 @@ function updateJoystickFromPoint(clientX, clientY) {
 walkJoystick?.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   e.stopPropagation();
-  if (joyPointerId !== null) return;
+  // A new touch always takes over. If an old pointer got lost (iOS gesture, overlay,
+  // interrupted touch), the joystick must never stay blocked by it.
+  if (joyPointerId !== null && joyPointerId !== e.pointerId) {
+    try {
+      walkJoystick.releasePointerCapture(joyPointerId);
+    } catch {
+      // ignore
+    }
+  }
   joyPointerId = e.pointerId;
   walkJoystick.classList.add("is-active");
   try {
@@ -1993,11 +2006,24 @@ walkJoystick?.addEventListener("pointermove", (e) => {
 });
 
 const endJoystick = (e) => {
-  if (joyPointerId !== e.pointerId) return;
+  if (joyPointerId === null) return;
+  if (e && e.pointerId !== undefined && joyPointerId !== e.pointerId) return;
   resetJoystick();
 };
 walkJoystick?.addEventListener("pointerup", endJoystick);
 walkJoystick?.addEventListener("pointercancel", endJoystick);
+walkJoystick?.addEventListener("lostpointercapture", endJoystick);
+// Safety nets: the finger may lift outside the joystick, or the page may lose focus.
+window.addEventListener("pointerup", endJoystick, { passive: true });
+window.addEventListener("pointercancel", endJoystick, { passive: true });
+window.addEventListener("touchend", (e) => {
+  if (e.touches.length === 0) endJoystick();
+}, { passive: true });
+window.addEventListener("touchcancel", () => endJoystick(), { passive: true });
+window.addEventListener("blur", () => endJoystick());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) endJoystick();
+});
 
 mobileMathBtn?.addEventListener("pointerdown", (e) => {
   e.preventDefault();
@@ -2035,6 +2061,56 @@ mobileJumpBtn?.addEventListener("pointerdown", (e) => {
 });
 mobileJumpBtn?.addEventListener("pointerup", () => engine.releaseJump());
 mobileJumpBtn?.addEventListener("pointercancel", () => engine.releaseJump());
+mobileJumpBtn?.addEventListener("lostpointercapture", () => engine.releaseJump());
+mobileSprintBtn?.addEventListener("lostpointercapture", stopMobileSprint);
+window.addEventListener("pointerup", () => {
+  engine.setMobileSprint(false);
+  engine.releaseJump();
+}, { passive: true });
+window.addEventListener("pointercancel", () => {
+  engine.setMobileSprint(false);
+  engine.releaseJump();
+}, { passive: true });
+
+// ---------------- Zoom lock (Safari / iPad) ----------------
+// iOS Safari ignores user-scalable=no, so pinch and double-tap zoom are blocked here.
+for (const evt of ["gesturestart", "gesturechange", "gestureend"]) {
+  document.addEventListener(evt, (e) => e.preventDefault(), { passive: false });
+}
+document.addEventListener(
+  "touchmove",
+  (e) => {
+    if (e.touches.length > 1) e.preventDefault();
+  },
+  { passive: false },
+);
+let lastTouchEndMs = 0;
+document.addEventListener(
+  "touchend",
+  (e) => {
+    const now = Date.now();
+    const target = e.target instanceof Element ? e.target : null;
+    const interactive = target?.closest("button, a, input, select, textarea, label, [data-math-option]");
+    // Only swallow a double tap on non-interactive areas so buttons keep working.
+    if (!interactive && now - lastTouchEndMs <= 350) e.preventDefault();
+    lastTouchEndMs = now;
+  },
+  { passive: false },
+);
+document.addEventListener("dblclick", (e) => e.preventDefault(), { passive: false });
+
+// If the page still ends up zoomed in, re-apply the viewport to snap it back.
+function resetZoomIfNeeded() {
+  const vv = window.visualViewport;
+  if (!vv || vv.scale <= 1.01) return;
+  const meta = document.querySelector('meta[name="viewport"]');
+  if (!meta) return;
+  const original = meta.getAttribute("content");
+  meta.setAttribute("content", "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover");
+  window.scrollTo(0, 0);
+  setTimeout(() => meta.setAttribute("content", original), 50);
+}
+window.visualViewport?.addEventListener("resize", resetZoomIfNeeded);
 
 window.addEventListener(
   "pointerdown",

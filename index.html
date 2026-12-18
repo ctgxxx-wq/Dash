@@ -2,7 +2,7 @@
 <html lang="de">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>GeminIsland Dash · Deutsch-Parcours</title>
     <meta
       name="description"
@@ -201,16 +201,15 @@
 
         <button
           type="button"
-          id="autorun-btn"
+          id="unstuck-btn"
           class="hud-icon-btn"
-          aria-pressed="false"
-          title="Auto-Lauf umschalten (R)"
+          title="Hängengeblieben? Zurück zum letzten Checkpoint"
         >
           <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polyline points="13 17 18 12 13 7" />
-            <polyline points="6 17 11 12 6 7" />
+            <path d="M3 12a9 9 0 1 0 3-6.7" />
+            <polyline points="3 4 3 9 8 9" />
           </svg>
-          <span id="autorun-text" class="hud-btn-text">Auto</span>
+          <span id="unstuck-text" class="hud-btn-text">Checkpoint</span>
         </button>
 
         <button
