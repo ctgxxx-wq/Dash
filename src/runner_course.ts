@@ -901,8 +901,8 @@ class CourseBuilder {
       z: anchorZ + fz * f,
     });
 
-    // Stage 1: Entry Base Deck + Trampoline #1 (F: 0 .. 14, Y: baseY)
-    const p1 = atF(7.0);
+    // Stage 1: Entry Base Deck + Trampoline #1 (F: 0 .. 10.8, Y: baseY)
+    const p1 = atF(5.4);
     this.platforms.push({
       id: this.uid("climb1"),
       kind: "static",
@@ -910,12 +910,12 @@ class CourseBuilder {
       y: baseY,
       z: p1.z,
       width: ledgeWidth,
-      length: 14.0,
+      length: 10.8,
       thickness: 1.5,
       yaw: this.yaw,
       colorOverride: "#cbd5e1",
     });
-    const jp1 = atF(11.6);
+    const jp1 = atF(8.0);
     this.obstacles.push({
       id: this.uid("clpad1"),
       kind: "jumppad",
@@ -924,15 +924,16 @@ class CourseBuilder {
       z: jp1.z,
       yaw: this.yaw,
       width: 9.0,
-      length: 4.2,
-      jumpVy: 21.2,
-      forwardBoost: 6.2,
+      length: 4.0,
+      jumpVy: 20.6,
+      forwardBoost: 6.4,
     });
-    this.addStarRowOnSegment(atF(14.5).x, baseY + 3.2, atF(14.5).z, this.yaw, -1.5, 1.5, 2, 0);
+    this.addStarRowOnSegment(atF(11.0).x, baseY + 3.2, atF(11.0).z, this.yaw, -1.5, 1.5, 2, 0);
 
     // Stage 2 (Switchback Left): Upper Landing 2A -> 2D Forward Shuttle -> Crumbling Ledge -> Mid-Climb Checkpoint
+    // Positioned at F: 12.0 .. 23.0 so clpad1 (F: 6.0 .. 10.0) has unobstructed vertical headroom
     const yTier2 = baseY + 5.6;
-    const p2a = atF(16.5);
+    const p2a = atF(17.5);
     this.platforms.push({
       id: this.uid("climb2a"),
       kind: "static",
@@ -940,7 +941,7 @@ class CourseBuilder {
       y: yTier2,
       z: p2a.z,
       width: ledgeWidth,
-      length: 12.0,
+      length: 11.0,
       thickness: 1.4,
       yaw: this.yaw,
       colorOverride: "#cbd5e1",
@@ -1005,8 +1006,8 @@ class CourseBuilder {
       colorOverride: "#22d3ee",
     });
 
-    // Accessible Left Vertical Y-Elevator Lift + High Bridge Balcony (F: -25 .. -10.5)
-    const pElev = atF(-22.5);
+    // Accessible Left Vertical Y-Elevator Lift + High Bridge Balcony (F: -26.9 .. -19.9)
+    const pElev = atF(-23.4);
     this.platforms.push({
       id: this.uid("clelev"),
       kind: "moving",
@@ -1081,20 +1082,7 @@ class CourseBuilder {
       colorOverride: "#334155",
     });
 
-    // Solid outer left boundary tower wall so runners cannot clip off the left edge of the 2D tower
-    const wBackLeft = atF(-27.2);
-    this.walls.push({
-      id: this.uid("clwBack"),
-      x: wBackLeft.x,
-      y: baseY,
-      z: wBackLeft.z,
-      yaw: this.yaw,
-      width: ledgeWidth,
-      length: 1.8,
-      height: riseTotal + 2.5,
-      wallJump: false,
-      colorOverride: "#1e293b",
-    });
+    // (Open approach below F = -29..-10 so incoming runners have an unobstructed corridor into the 2D tower)
 
     const wMid = atF(-5.0);
     this.addStarAt(wMid.x, yMid + 3.1, wMid.z);

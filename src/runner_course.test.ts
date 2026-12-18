@@ -1054,6 +1054,49 @@ test("2D climb tower evaluateSolidBlockCollisions prevents wall & platform phase
   assert.equal(ceilingHit.collided, true);
   assert.equal(ceilingHit.hitCeiling, true, "Jumping into platform underside must register ceiling bonk");
   assert.ok(ceilingHit.resolvedY <= undersideY - 1.7 + 0.02);
+
+  // 4. Approach corridor into 2D tower (before and through climb1 / clpad1) must have ZERO blocking walls
+  const climb1 = c1.platforms.find((p) => p.id.includes("climb1"));
+  const clpad1 = c1.obstacles.find((o) => o.id.includes("clpad1"));
+  assert.ok(climb1 && clpad1, "2D tower must expose climb1 base deck and clpad1 trampoline");
+  for (let backDist = -34; backDist <= 4; backDist += 1.5) {
+    const px = climb1.x + czFx * backDist;
+    const pz = climb1.z + czFz * backDist;
+    const zoneAt = getActiveClimbZone(c1, px, climb1.y + 0.1, pz);
+    const approachHit = evaluateSolidBlockCollisions(c1, px, climb1.y + 0.1, pz, 0, 0.42, 1.55, 0, zoneAt);
+    assert.equal(
+      approachHit.collided,
+      false,
+      `Approach to 2D tower at offset ${backDist}m must never be blocked by a wall`,
+    );
+  }
+
+  // 5. Launching from clpad1 must clear climb2a underside without ceiling bonk
+  let simX = clpad1.x;
+  let simY = clpad1.y + 0.05;
+  let simZ = clpad1.z;
+  let simVy = clpad1.jumpVy || 20.6;
+  const simVx = czFx * (clpad1.forwardBoost || 6.4);
+  const simVz = czFz * (clpad1.forwardBoost || 6.4);
+  let reachedClimb2a = false;
+  for (let step = 0; step < 60; step++) {
+    const dt = 0.02;
+    simVy += -32 * dt;
+    simX += simVx * dt;
+    simZ += simVz * dt;
+    simY += simVy * dt;
+    const zNow = getActiveClimbZone(c1, simX, simY, simZ);
+    const col = evaluateSolidBlockCollisions(c1, simX, simY, simZ, simVy, 0.42, 1.55, 0, zNow);
+    assert.equal(col.hitCeiling, false, `clpad1 arc step ${step} must not bonk head on climb2a underside`);
+    if (simVy <= 0) {
+      const surf = sampleCourseSurfaceAt(c1, simX, simY, simZ, 0.42, 0);
+      if (surf && surf.platform.id.includes("climb2a") && simY <= surf.surfaceY + 0.4) {
+        reachedClimb2a = true;
+        break;
+      }
+    }
+  }
+  assert.equal(reachedClimb2a, true, "Jumping on clpad1 must land cleanly atop Stage 2 climb2a deck");
 });
 
 test("ClassroomHub synchronized round lifecycle, early-finisher podium, lounge bonus, Hardcore bypass, and MultiplayerHub power_cast hazard cooldown", async () => {
