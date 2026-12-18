@@ -18,14 +18,16 @@ import {
   evaluateCourseGates,
   evaluateEnemyCollisions,
   evaluateObstacleCollisions,
-  evaluateWallCollisions,
+  evaluateSolidBlockCollisions,
   evaluateWordSwitchStep,
   getActiveClimbZone,
   getEnemyStateAt,
+  getLaserTrapStateAt,
   getPendulumHammerPos,
   getPistonStateAt,
   getPlatformTransformAt,
   getSeesawAngle,
+  getSpikeTrapStateAt,
   getSpinnerAngle,
   sampleCourseSurfaceAt,
   sampleCourseTrackProgress,
@@ -345,6 +347,33 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   });
   scene.add(localRig.root);
 
+  // Translucent cyan Aegis Bubble Shield attached to player rig (absorbs 1 hazard hit)
+  const shieldAuraGroup = new THREE.Group();
+  const shieldShellMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color("#67e8f9"),
+    emissive: new THREE.Color("#06b6d4"),
+    emissiveIntensity: 0.65,
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.12,
+    metalness: 0.1,
+    depthWrite: false,
+  });
+  const shieldSphere = new THREE.Mesh(new THREE.IcosahedronGeometry(1.18, 1), shieldShellMat);
+  shieldSphere.position.set(0, 0.92, 0);
+  const shieldRingMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color("#a5f3fc"),
+    emissive: new THREE.Color("#22d3ee"),
+    emissiveIntensity: 0.85,
+    roughness: 0.2,
+  });
+  const shieldRing = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.055, 8, 24), shieldRingMat);
+  shieldRing.rotation.x = Math.PI * 0.5;
+  shieldRing.position.set(0, 0.92, 0);
+  shieldAuraGroup.add(shieldSphere, shieldRing);
+  shieldAuraGroup.visible = false;
+  localRig.root.add(shieldAuraGroup);
+
   const shadowMat = new THREE.MeshBasicMaterial({
     map: createRadialShadowTexture(),
     transparent: true,
@@ -436,6 +465,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   let spinnerObjects = [];
   let pendulumObjects = [];
   let pistonObjects = [];
+  let spikeTrapObjects = [];
+  let laserTrapObjects = [];
   let bumperObjects = [];
   let enemyNodes = [];
   let defeatedEnemyIds = new Set();
@@ -453,7 +484,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   let scenicPropBalloons = [];
 
   // Runtime Game State
-  let gameState = "title"; // "title" | "playing" | "question" | "math" | "paused" | "gameover"
+  let gameState = "title"; // "title" | "lobby_wait" | "countdown" | "playing" | "question" | "math" | "paused" | "spectating" | "gameover"
   let currentLevel = 1;
   let autoRun = false;
   let mobileSprintHeld = false;
@@ -474,6 +505,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   let masteryPendingCount = 0;
   let tntFocusCrateId = null;
   let tntBlastFlight = { active: false, timer: 0, crateId: null };
+  let spectatorTargetId = null;
 
   // Checkpoint / Respawn state
   let checkpointPos = { x: 0, y: 0, z: 0, yaw: 0 };
@@ -502,6 +534,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     wallSlideTimer: 0,
     wallTouchNormal: null,
     boostTimer: 0,
+    shieldCharges: 0,
+    shieldTimer: 0,
     knockTimer: 0,
     knockdownTimer: 0,
     hitCooldown: 0,
@@ -787,6 +821,56 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         stepIndex: p.bridgeStepIndex ?? 0,
       });
       return mesh;
+    }
+
+    if (p.kind === "balance_beam") {
+      const grp = new THREE.Group();
+      grp.position.set(p.x, p.y - 0.004, p.z);
+      grp.rotation.y = p.yaw || 0;
+
+      const beamMat = createOwnedMaterial({
+        color: p.colorOverride || "#d99b4e",
+        roughness: 0.62,
+        metalness: 0.12,
+      });
+      const deck = new THREE.Mesh(
+        new THREE.BoxGeometry(p.width, p.thickness * 0.72, Math.max(0.8, p.length - 0.06)),
+        beamMat,
+      );
+      deck.position.set(0, -p.thickness * 0.36, 0);
+      deck.castShadow = !isSoftwareGl;
+      deck.receiveShadow = !isSoftwareGl;
+      grp.add(deck);
+
+      // Steel underside girder + glowing amber edge stripes for crisp depth perception
+      const steelMat = createOwnedMaterial({ color: "#1e293b", roughness: 0.45, metalness: 0.48 });
+      const girder = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.55, p.width * 0.52), p.thickness * 0.48, Math.max(0.8, p.length - 0.16)),
+        steelMat,
+      );
+      girder.position.set(0, -p.thickness * 0.85, 0);
+      grp.add(girder);
+
+      const stripeMat = createOwnedMaterial({
+        color: theme.accentColor,
+        emissive: new THREE.Color(theme.accentColor),
+        emissiveIntensity: 0.3,
+        roughness: 0.4,
+      });
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.08, Math.max(0.8, p.length - 0.12)),
+          stripeMat,
+        );
+        rail.position.set(side * (p.width * 0.5 - 0.08), 0.03, 0);
+        grp.add(rail);
+      }
+      for (const end of [-1, 1]) {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(p.width + 0.18, 0.22, 0.45), steelMat);
+        cap.position.set(0, -0.06, end * (p.length * 0.5 - 0.22));
+        grp.add(cap);
+      }
+      return grp;
     }
 
     const vox = new Vox(100 + p.id.length * 17);
@@ -1094,6 +1178,117 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     grp.add(headGroup);
 
     return { grp, rodMesh, headGroup, obs };
+  }
+
+  function buildSpikeTrapNode(obs) {
+    const grp = new THREE.Group();
+    grp.position.set(obs.x, obs.y + 0.02, obs.z);
+    grp.rotation.y = obs.yaw || 0;
+
+    const w = obs.width ?? 6.4;
+    const l = obs.length ?? 4.6;
+    const frameMat = createOwnedMaterial({ color: "#1e293b", roughness: 0.55, metalness: 0.35 });
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, l), frameMat);
+    frame.position.set(0, 0.05, 0);
+    frame.receiveShadow = !isSoftwareGl;
+    grp.add(frame);
+
+    const warnMat = createOwnedMaterial({
+      color: new THREE.Color("#f59e0b"),
+      emissive: new THREE.Color("#f59e0b"),
+      emissiveIntensity: 0.15,
+      roughness: 0.35,
+    });
+    for (const side of [-1, 1]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 0.16, 0.24), warnMat);
+      strip.position.set(0, 0.06, side * (l * 0.5 - 0.14));
+      grp.add(strip);
+    }
+
+    const spikesGroup = new THREE.Group();
+    const spikeMat = createOwnedMaterial({ color: "#e2e8f0", roughness: 0.25, metalness: 0.72 });
+    const tipMat = createOwnedMaterial({
+      color: "#ef4444",
+      emissive: new THREE.Color("#dc2626"),
+      emissiveIntensity: 0.45,
+      roughness: 0.3,
+    });
+    const spikeH = obs.spikeHeight ?? 1.05;
+    const spikeGeo = new THREE.ConeGeometry(0.24, spikeH, 4);
+    const tipGeo = new THREE.ConeGeometry(0.11, spikeH * 0.35, 4);
+
+    const cols = Math.max(3, Math.min(6, Math.round(w / 1.35)));
+    const rows = Math.max(2, Math.min(4, Math.round(l / 1.45)));
+    for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        const sx = (c - (cols - 1) * 0.5) * ((w - 1.1) / Math.max(1, cols - 1));
+        const sz = (r - (rows - 1) * 0.5) * ((l - 1.1) / Math.max(1, rows - 1));
+        const cone = new THREE.Mesh(spikeGeo, spikeMat);
+        cone.position.set(sx, spikeH * 0.5, sz);
+        cone.castShadow = !isSoftwareGl;
+        const tip = new THREE.Mesh(tipGeo, tipMat);
+        tip.position.set(sx, spikeH * 0.86, sz);
+        spikesGroup.add(cone, tip);
+      }
+    }
+    spikesGroup.position.y = -spikeH;
+    spikesGroup.visible = false;
+    grp.add(spikesGroup);
+
+    return { grp, spikesGroup, warnMat, spikeH, obs };
+  }
+
+  function buildLaserTrapNode(obs) {
+    const grp = new THREE.Group();
+    grp.position.set(obs.x, obs.y, obs.z);
+    grp.rotation.y = obs.yaw || 0;
+
+    const span = obs.laserSpan ?? 14.0;
+    const beamH = obs.laserHeight ?? 0.78;
+    const halfSpan = span * 0.5;
+
+    const carriage = new THREE.Group();
+    const pylonMat = createOwnedMaterial({ color: "#1e293b", roughness: 0.42, metalness: 0.55 });
+    const emitterMat = createOwnedMaterial({
+      color: new THREE.Color("#fb7185"),
+      emissive: new THREE.Color("#ef4444"),
+      emissiveIntensity: 0.85,
+      roughness: 0.2,
+    });
+    for (const side of [-1, 1]) {
+      const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.7, beamH + 0.9, 0.7), pylonMat);
+      pylon.position.set(side * (halfSpan + 0.35), (beamH + 0.9) * 0.5, 0);
+      pylon.castShadow = !isSoftwareGl;
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.36, 0.36), emitterMat);
+      lens.position.set(side * halfSpan, beamH, 0);
+      carriage.add(pylon, lens);
+    }
+
+    const beamMat = createOwnedMaterial({
+      color: new THREE.Color("#ff2d55"),
+      emissive: new THREE.Color("#ff1744"),
+      emissiveIntensity: 1.5,
+      transparent: true,
+      opacity: 0.92,
+      roughness: 0.1,
+    });
+    const beamMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, span, 10), beamMat);
+    beamMesh.rotation.z = Math.PI * 0.5;
+    beamMesh.position.set(0, beamH, 0);
+    carriage.add(beamMesh);
+
+    const coreMat = createOwnedMaterial({
+      color: new THREE.Color("#ffffff"),
+      emissive: new THREE.Color("#fecdd3"),
+      emissiveIntensity: 1.4,
+    });
+    const coreMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, span, 8), coreMat);
+    coreMesh.rotation.z = Math.PI * 0.5;
+    coreMesh.position.set(0, beamH, 0);
+    carriage.add(coreMesh);
+
+    grp.add(carriage);
+    return { grp, carriage, beamMesh, coreMesh, beamMat, emitterMat, obs };
   }
 
   function buildBoostPadNode(obs) {
@@ -1749,6 +1944,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     spinnerObjects = [];
     pendulumObjects = [];
     pistonObjects = [];
+    spikeTrapObjects = [];
+    laserTrapObjects = [];
     bumperObjects = [];
     enemyNodes = [];
     defeatedEnemyIds = new Set();
@@ -1765,7 +1962,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     finishCrownMesh = null;
     finishArchSignMat = null;
 
-    currentLevel = Math.max(1, Math.min(6, Math.trunc(levelNum || 1)));
+    currentLevel = Math.max(1, Math.min(7, Math.trunc(levelNum || 1)));
     currentCourse = buildRunnerCourse(currentLevel);
 
     // Apply level sky, fog & water theme
@@ -1811,6 +2008,14 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         const ps = buildPistonNode(obs, theme);
         courseGroup.add(ps.grp);
         pistonObjects.push(ps);
+      } else if (obs.kind === "spike_trap") {
+        const st = buildSpikeTrapNode(obs);
+        courseGroup.add(st.grp);
+        spikeTrapObjects.push(st);
+      } else if (obs.kind === "laser_trap") {
+        const ls = buildLaserTrapNode(obs);
+        courseGroup.add(ls.grp);
+        laserTrapObjects.push(ls);
       } else if (obs.kind === "bumper") {
         const bm = buildBumperNode(obs, theme);
         courseGroup.add(bm.grp);
@@ -2357,6 +2562,57 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       ps.rodMesh.position.x = (pState.restLat + pState.headLat) * 0.5;
       ps.rodMesh.scale.y = rodLen;
     }
+    for (const sp of spikeTrapObjects) {
+      const st = getSpikeTrapStateAt(sp.obs, t);
+      if (st.state === "active") {
+        sp.spikesGroup.visible = true;
+        sp.spikesGroup.position.y = -sp.spikeH * (1 - st.extension);
+        sp.warnMat.color.set("#ef4444");
+        sp.warnMat.emissive.set("#ef4444");
+        sp.warnMat.emissiveIntensity = 1.1;
+      } else if (st.state === "telegraph") {
+        sp.spikesGroup.visible = true;
+        sp.spikesGroup.position.y = -sp.spikeH * (1 - st.extension);
+        sp.warnMat.color.set("#f59e0b");
+        sp.warnMat.emissive.set("#f59e0b");
+        sp.warnMat.emissiveIntensity = 0.5 + st.glow * 0.9;
+      } else {
+        sp.spikesGroup.visible = false;
+        sp.warnMat.color.set("#64748b");
+        sp.warnMat.emissive.set("#334155");
+        sp.warnMat.emissiveIntensity = 0.1;
+      }
+    }
+    for (const ls of laserTrapObjects) {
+      const st = getLaserTrapStateAt(ls.obs, t);
+      ls.carriage.position.z = -st.beamOffsetFwd;
+      if (st.active) {
+        ls.beamMesh.visible = true;
+        ls.coreMesh.visible = true;
+        const pulse = 0.9 + Math.sin(t * 24) * 0.12;
+        ls.beamMesh.scale.set(pulse, 1, pulse);
+        ls.beamMat.opacity = 0.92;
+        ls.emitterMat.emissiveIntensity = 1.2;
+      } else if (st.telegraph) {
+        ls.beamMesh.visible = true;
+        ls.coreMesh.visible = false;
+        ls.beamMesh.scale.set(0.35, 1, 0.35);
+        ls.beamMat.opacity = 0.25 + Math.abs(Math.sin(t * 22)) * 0.35;
+        ls.emitterMat.emissiveIntensity = 0.9;
+      } else {
+        ls.beamMesh.visible = false;
+        ls.coreMesh.visible = false;
+        ls.emitterMat.emissiveIntensity = 0.2;
+      }
+    }
+    if (player.shieldCharges > 0) {
+      shieldAuraGroup.visible = true;
+      shieldRing.rotation.z = t * 2.4;
+      shieldSphere.rotation.y = t * 1.1;
+      shieldShellMat.opacity = 0.24 + Math.sin(t * 5) * 0.06;
+    } else {
+      shieldAuraGroup.visible = false;
+    }
     for (const bm of bumperObjects) {
       if (bm.popTimer > 0) {
         bm.popTimer = Math.max(0, bm.popTimer - dt);
@@ -2541,6 +2797,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       player.wallSlideTimer = Math.max(0, player.wallSlideTimer - dt);
       if (player.wallSlideTimer <= 0) player.wallTouchNormal = null;
     }
+    if (player.shieldTimer > 0) {
+      player.shieldTimer = Math.max(0, player.shieldTimer - dt);
+      if (player.shieldTimer <= 0) player.shieldCharges = 0;
+    }
     if (player.knockTimer > 0) player.knockTimer = Math.max(0, player.knockTimer - dt);
     if (player.knockdownTimer > 0) player.knockdownTimer = Math.max(0, player.knockdownTimer - dt);
     if (player.hitCooldown > 0) player.hitCooldown = Math.max(0, player.hitCooldown - dt);
@@ -2721,9 +2981,80 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     const carryVz = player.grounded && surfNow ? surfNow.carryVz : 0;
     const carryVy = player.grounded && surfNow ? (surfNow.carryVy || 0) : 0;
 
-    player.x += (player.vx + carryVx) * dt;
-    player.z += (player.vz + carryVz) * dt;
-    player.y += (player.vy + carryVy) * dt;
+    // Swept substep integration + solid 2D platformer wall/ledge/ceiling collision solver!
+    // Prevents high-speed sprints, knockbacks, or jump-pads from EVER tunneling through walls or 2D ledges.
+    let remDx = (player.vx + carryVx) * dt;
+    let remDy = (player.vy + carryVy) * dt;
+    let remDz = (player.vz + carryVz) * dt;
+    const totalDisp = Math.hypot(remDx, remDy, remDz);
+    const hasSolidBlocks = Boolean(activeClimbZone || (currentCourse.walls && currentCourse.walls.length > 0));
+    const moveSubsteps = hasSolidBlocks
+      ? Math.max(1, Math.min(8, Math.ceil(totalDisp / 0.26)))
+      : 1;
+    const invSub = 1 / moveSubsteps;
+
+    for (let s = 0; s < moveSubsteps; s++) {
+      player.x += remDx * invSub;
+      player.z += remDz * invSub;
+      player.y += remDy * invSub;
+
+      if (hasSolidBlocks) {
+        const solidHit = evaluateSolidBlockCollisions(
+          currentCourse,
+          player.x,
+          player.y,
+          player.z,
+          player.vy,
+          PLAYER_RADIUS,
+          PLAYER_HEIGHT,
+          courseTime,
+          activeClimbZone,
+          collapsedPlatformIds,
+        );
+        if (solidHit.collided) {
+          player.x = solidHit.resolvedX;
+          player.y = solidHit.resolvedY;
+          player.z = solidHit.resolvedZ;
+          if (solidHit.hitCeiling && player.vy > 0) {
+            player.vy = -0.8;
+            remDy = Math.min(0, remDy);
+            player.squashY = 0.86;
+            player.squashXZ = 1.12;
+          }
+          if (solidHit.nx !== 0 || solidHit.nz !== 0) {
+            const vIn = player.vx * solidHit.nx + player.vz * solidHit.nz;
+            if (vIn < 0) {
+              player.vx -= solidHit.nx * vIn;
+              player.vz -= solidHit.nz * vIn;
+            }
+            const dIn = remDx * solidHit.nx + remDz * solidHit.nz;
+            if (dIn < 0) {
+              remDx -= solidHit.nx * dIn;
+              remDz -= solidHit.nz * dIn;
+            }
+            if (!player.grounded && solidHit.canWallJump && !isKnockedDown && player.vy < 4.5) {
+              player.wallTouchNormal = { nx: solidHit.nx, nz: solidHit.nz };
+              player.wallSlideTimer = 0.16;
+              if (player.vy < -4.6) {
+                player.vy = -4.6;
+              }
+              if (Math.random() < 0.28) {
+                spawnParticleBurst(
+                  player.x - solidHit.nx * 0.25,
+                  player.y + 0.7,
+                  player.z - solidHit.nz * 0.25,
+                  1,
+                  "#5ce6db",
+                  2.0,
+                  0.24,
+                  0.7,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
 
     // Keep runner softly aligned to center climbing plane during 2D side-view ascent
     if (activeClimbZone && !isKnockedDown) {
@@ -2733,36 +3064,6 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       const aligned = localToWorldXZ(dampedLx, cLoc.lz, activeClimbZone.x, activeClimbZone.z, activeClimbZone.yaw);
       player.x = aligned.wx;
       player.z = aligned.wz;
-    }
-
-    // Solid Wall Collision + Dead-Cells / Celeste Wall-Slide
-    for (let pass = 0; pass < 2; pass++) {
-      const wHit = evaluateWallCollisions(
-        currentCourse,
-        player.x,
-        player.y,
-        player.z,
-        PLAYER_RADIUS,
-        PLAYER_HEIGHT,
-      );
-      if (!wHit) break;
-      player.x = wHit.resolvedX;
-      player.z = wHit.resolvedZ;
-      const vIn = player.vx * wHit.nx + player.vz * wHit.nz;
-      if (vIn < 0) {
-        player.vx -= wHit.nx * vIn;
-        player.vz -= wHit.nz * vIn;
-      }
-      if (!player.grounded && wHit.canWallJump && !isKnockedDown && player.vy < 4.5) {
-        player.wallTouchNormal = { nx: wHit.nx, nz: wHit.nz };
-        player.wallSlideTimer = 0.16;
-        if (player.vy < -4.6) {
-          player.vy = -4.6;
-        }
-        if (Math.random() < 0.35) {
-          spawnParticleBurst(player.x - wHit.nx * 0.25, player.y + 0.7, player.z - wHit.nz * 0.25, 1, "#5ce6db", 2.0, 0.24, 0.7);
-        }
-      }
     }
 
     // In-World Choice Wall Collisions (SAMR Modification M: break right door or bounce back!)
@@ -3154,23 +3455,37 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           player.vz += hit.knockVz * (BOOST_RUN_SPEED - proj);
         }
       } else if (hit.isHazard && player.hitCooldown <= 0) {
-        player.vx = hit.knockVx;
-        player.vy = hit.knockVy;
-        player.vz = hit.knockVz;
-        player.grounded = false;
-        player.knockTimer = 0.72;
-        player.hitCooldown = 0.45;
-        hitstopTimer = 0.042;
-        shakeTrauma = 0.88;
-        player.squashY = 0.72;
-        player.squashXZ = 1.24;
-        spawnParticleBurst(player.x, player.y + 0.7, player.z, 18, "#ff5a1f", 8.0, 0.52, 1.15);
-        if (hit.kind === "bumper") {
-          const bm = bumperObjects.find((b) => b.obs.id === hit.obstacleId);
-          if (bm) bm.popTimer = 0.25;
-          soundFX.playBumper();
+        if (player.shieldCharges > 0) {
+          player.shieldCharges = Math.max(0, player.shieldCharges - 1);
+          if (player.shieldCharges === 0) player.shieldTimer = 0;
+          player.hitCooldown = 0.85;
+          player.vy = Math.max(player.vy, 7.2);
+          shakeTrauma = Math.max(shakeTrauma, 0.32);
+          spawnParticleBurst(player.x, player.y + 0.9, player.z, 22, "#67e8f9", 7.8, 0.55, 1.15);
+          soundFX.playShieldBlock();
         } else {
-          soundFX.playHit();
+          player.vx = hit.knockVx;
+          player.vy = hit.knockVy;
+          player.vz = hit.knockVz;
+          player.grounded = false;
+          player.knockTimer = 0.72;
+          player.hitCooldown = 0.45;
+          hitstopTimer = 0.042;
+          shakeTrauma = 0.88;
+          player.squashY = 0.72;
+          player.squashXZ = 1.24;
+          spawnParticleBurst(player.x, player.y + 0.7, player.z, 18, "#ff5a1f", 8.0, 0.52, 1.15);
+          if (hit.kind === "bumper") {
+            const bm = bumperObjects.find((b) => b.obs.id === hit.obstacleId);
+            if (bm) bm.popTimer = 0.25;
+            soundFX.playBumper();
+          } else if (hit.kind === "laser_trap") {
+            soundFX.playLaserZap();
+          } else if (hit.kind === "spike_trap") {
+            soundFX.playSpikeHit();
+          } else {
+            soundFX.playHit();
+          }
         }
       }
     }
@@ -3206,18 +3521,28 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         spawnParticleBurst(player.x, player.y + 0.2, player.z, 18, "#f4c44e", 6.8, 0.5, 1.05);
         soundFX.playEnemyStomp();
       } else if (player.hitCooldown <= 0) {
-        player.vx = enemyHit.knockVx;
-        player.vy = enemyHit.knockVy;
-        player.vz = enemyHit.knockVz;
-        player.grounded = false;
-        player.knockTimer = 0.78;
-        player.hitCooldown = 0.55;
-        hitstopTimer = 0.045;
-        shakeTrauma = 0.92;
-        player.squashY = 0.72;
-        player.squashXZ = 1.24;
-        spawnParticleBurst(player.x, player.y + 0.6, player.z, 18, "#ff4fd8", 7.8, 0.52, 1.15);
-        soundFX.playHit();
+        if (player.shieldCharges > 0) {
+          player.shieldCharges = Math.max(0, player.shieldCharges - 1);
+          if (player.shieldCharges === 0) player.shieldTimer = 0;
+          player.hitCooldown = 0.85;
+          player.vy = 8.2;
+          shakeTrauma = Math.max(shakeTrauma, 0.32);
+          spawnParticleBurst(player.x, player.y + 0.9, player.z, 22, "#67e8f9", 7.8, 0.55, 1.15);
+          soundFX.playShieldBlock();
+        } else {
+          player.vx = enemyHit.knockVx;
+          player.vy = enemyHit.knockVy;
+          player.vz = enemyHit.knockVz;
+          player.grounded = false;
+          player.knockTimer = 0.78;
+          player.hitCooldown = 0.55;
+          hitstopTimer = 0.045;
+          shakeTrauma = 0.92;
+          player.squashY = 0.72;
+          player.squashXZ = 1.24;
+          spawnParticleBurst(player.x, player.y + 0.6, player.z, 18, "#ff4fd8", 7.8, 0.52, 1.15);
+          soundFX.playHit();
+        }
       }
     }
 
@@ -3411,15 +3736,16 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   }
 
   function updateChaseCamera(dt, nowSec) {
-    if (gameState === "title") {
-      // Frame the runner + opening obstacle gauntlet on the sunlit right side beside the title card
+    if (gameState === "title" || gameState === "lobby_wait" || gameState === "countdown") {
+      // Frame the runner + starting plaza classmates & opening obstacle gauntlet
       const isWide = window.innerWidth >= 980;
       const orbitA = Math.sin(nowSec * 0.28) * 0.22;
-      const lateralLookShift = isWide ? -4.2 : 0;
+      const lateralLookShift = gameState === "title" && isWide ? -4.2 : 0;
+      const sideOffset = gameState === "title" && isWide ? 4.8 : 0;
       camTargetPos.set(
-        player.x + (isWide ? 4.8 : 0) + Math.sin(orbitA) * 2.1,
-        player.y + 4.6,
-        player.z + 9.2,
+        player.x + sideOffset + Math.sin(orbitA) * 2.1,
+        player.y + (gameState === "countdown" ? 4.4 : 5.0),
+        player.z + (gameState === "countdown" ? 8.6 : 10.2),
       );
       camTargetLook.set(player.x + lateralLookShift, player.y + 1.4, player.z - 14);
       camPos.lerp(camTargetPos, 1 - Math.exp(-dt * 4));
@@ -3432,6 +3758,59 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       }
       localRig.root.position.set(player.x, player.y, player.z);
       localRig.applyPose({ dt, t: nowSec, yaw: 0, speed: 0, anim: "idle", waveTimer: Math.sin(nowSec * 0.6) > 0.7 ? 0.5 : 0 });
+    } else if (gameState === "spectating") {
+      const peers = remoteMgr.getActivePeers(currentLevel);
+      let targetPeer = spectatorTargetId ? peers.find((p) => p.id === spectatorTargetId) : null;
+      if (!targetPeer && peers.length > 0) {
+        targetPeer = peers[0];
+        spectatorTargetId = targetPeer.id;
+      }
+      if (targetPeer) {
+        const peerClimb = currentCourse
+          ? getActiveClimbZone(currentCourse, targetPeer.x, targetPeer.y, targetPeer.z)
+          : null;
+        const peerProg = currentCourse
+          ? sampleCourseTrackProgress(currentCourse, targetPeer.x, targetPeer.z)
+          : { nearestYaw: targetPeer.yaw || 0 };
+        const specYaw = peerClimb
+          ? wrapAnglePi(peerClimb.yaw + Math.PI * 0.5)
+          : peerProg.nearestYaw;
+        const dist = peerClimb ? 22.5 : 9.8;
+        const height = peerClimb ? 3.5 : 4.8;
+        camTargetPos.set(
+          targetPeer.x + Math.sin(specYaw) * dist,
+          targetPeer.y + height,
+          targetPeer.z + Math.cos(specYaw) * dist,
+        );
+        camTargetLook.set(
+          targetPeer.x - Math.sin(specYaw) * (peerClimb ? 0 : 4.2),
+          targetPeer.y + 1.5,
+          targetPeer.z - Math.cos(specYaw) * (peerClimb ? 0 : 4.2),
+        );
+        waterMesh.position.set(targetPeer.x, -10.8, targetPeer.z);
+        skyDome.position.set(targetPeer.x, 0, targetPeer.z);
+        sunLight.position.set(targetPeer.x + 22, targetPeer.y + 38, targetPeer.z + 18);
+        sunLight.target.position.set(targetPeer.x, targetPeer.y, targetPeer.z - 6);
+        sunLight.target.updateMatrixWorld();
+      } else if (currentCourse) {
+        // Scenic finish-podium orbit when no other racers remain
+        const f = currentCourse.finish;
+        const ang = nowSec * 0.35;
+        camTargetPos.set(f.x + Math.sin(ang) * 14, f.y + 7.2, f.z + Math.cos(ang) * 14);
+        camTargetLook.set(f.x, f.y + 2.6, f.z);
+        waterMesh.position.set(f.x, -10.8, f.z);
+        skyDome.position.set(f.x, 0, f.z);
+      }
+      camPos.x = THREE.MathUtils.damp(camPos.x, camTargetPos.x, 6.5, dt);
+      camPos.y = THREE.MathUtils.damp(camPos.y, camTargetPos.y, 6.5, dt);
+      camPos.z = THREE.MathUtils.damp(camPos.z, camTargetPos.z, 6.5, dt);
+      camLook.x = THREE.MathUtils.damp(camLook.x, camTargetLook.x, 8.0, dt);
+      camLook.y = THREE.MathUtils.damp(camLook.y, camTargetLook.y, 8.0, dt);
+      camLook.z = THREE.MathUtils.damp(camLook.z, camTargetLook.z, 8.0, dt);
+      camera.position.copy(camPos);
+      camera.lookAt(camLook);
+      contactShadow.visible = false;
+      return;
     } else {
       const m = getChaseCamMetrics();
       const aspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -3553,7 +3932,12 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     const visDt = Math.min(0.08, simDt);
     const nowSec = nowMs * 0.001;
 
-    if (gameState === "title") {
+    if (
+      gameState === "title" ||
+      gameState === "lobby_wait" ||
+      gameState === "countdown" ||
+      gameState === "spectating"
+    ) {
       courseTime += visDt;
       stepCourseVisuals(courseTime, visDt);
     } else if (gameState === "playing") {
@@ -3817,6 +4201,14 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         return;
       }
       if (selfId && msg.targetId === selfId) {
+        if (player.shieldCharges > 0) {
+          player.shieldCharges = Math.max(0, player.shieldCharges - 1);
+          if (player.shieldCharges === 0) player.shieldTimer = 0;
+          player.hitCooldown = 0.7;
+          spawnParticleBurst(player.x, player.y + 0.9, player.z, 22, "#67e8f9", 7.8, 0.55, 1.15);
+          soundFX.playShieldBlock();
+          return;
+        }
         player.vx = (Number(msg.kx) || 0) * 24.5;
         player.vz = (Number(msg.kz) || 0) * 24.5;
         player.vy = Number(msg.ky) || 10.6;
@@ -3832,6 +4224,89 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         emitProgressUpdate();
         callbacks.onSlapImpact?.({ victim: true, attackerName: msg.attackerName || "Runner" });
       }
+    },
+    applyIncomingPowerEffect({ powerKind, senderName = "" } = {}) {
+      if (gameState !== "playing") return false;
+      if (powerKind === "boost") {
+        player.boostTimer = Math.max(player.boostTimer, 3.2);
+        player.stamina = STAMINA_MAX;
+        player.staminaOverchargeTimer = Math.max(player.staminaOverchargeTimer, 3.5);
+        spawnParticleBurst(player.x, player.y + 0.85, player.z, 22, "#facc15", 7.4, 0.6, 1.15);
+        soundFX.playBoost();
+        emitProgressUpdate();
+        return true;
+      }
+      if (powerKind === "shield") {
+        player.shieldCharges = Math.min(2, player.shieldCharges + 1);
+        player.shieldTimer = Math.max(player.shieldTimer, 18.0);
+        spawnParticleBurst(player.x, player.y + 0.95, player.z, 24, "#67e8f9", 6.8, 0.6, 1.15);
+        soundFX.playShieldGain();
+        emitProgressUpdate();
+        return true;
+      }
+      if (powerKind === "frost") {
+        if (player.shieldCharges > 0) {
+          player.shieldCharges = Math.max(0, player.shieldCharges - 1);
+          if (player.shieldCharges === 0) player.shieldTimer = 0;
+          spawnParticleBurst(player.x, player.y + 0.9, player.z, 20, "#67e8f9", 7.2, 0.55, 1.1);
+          soundFX.playShieldBlock();
+          return true;
+        }
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const { rx, rz } = forwardVec(player.yaw);
+        player.vx += rx * side * 9.5;
+        player.vz += rz * side * 9.5;
+        player.knockTimer = Math.max(player.knockTimer, 0.45);
+        shakeTrauma = Math.max(shakeTrauma, 0.4);
+        spawnParticleBurst(player.x, player.y + 0.85, player.z, 22, "#bae6fd", 7.0, 0.65, 1.15);
+        soundFX.playFrostGust();
+        return true;
+      }
+      if (powerKind === "boing") {
+        if (player.shieldCharges > 0) {
+          player.shieldCharges = Math.max(0, player.shieldCharges - 1);
+          if (player.shieldCharges === 0) player.shieldTimer = 0;
+          spawnParticleBurst(player.x, player.y + 0.9, player.z, 20, "#67e8f9", 7.2, 0.55, 1.1);
+          soundFX.playShieldBlock();
+          return true;
+        }
+        player.vy = Math.max(player.vy, 13.8);
+        player.grounded = false;
+        player.jumpsRemaining = Math.max(1, player.jumpsRemaining);
+        player.squashY = 1.32;
+        player.squashXZ = 0.78;
+        shakeTrauma = Math.max(shakeTrauma, 0.35);
+        spawnParticleBurst(player.x, player.y + 0.3, player.z, 22, "#f472b6", 7.4, 0.6, 1.15);
+        soundFX.playBoingHop();
+        void senderName;
+        return true;
+      }
+      return false;
+    },
+    setSpectatorTarget(peerId) {
+      spectatorTargetId = peerId ? String(peerId) : null;
+    },
+    getSpectatorTargetId: () => spectatorTargetId,
+    getActiveRemoteRunners() {
+      const peers = remoteMgr.getActivePeers(currentLevel);
+      return peers.map((p) => {
+        const prog = currentCourse
+          ? sampleCourseTrackProgress(currentCourse, p.x, p.z)
+          : { progressPct: 0 };
+        return {
+          id: p.id,
+          name: p.name,
+          progressPct: Math.round((prog.progressPct || 0) * 100),
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          level: p.level,
+        };
+      });
+    },
+    getLocalProgressPct() {
+      if (!currentCourse) return 0;
+      return Math.round((sampleCourseTrackProgress(currentCourse, player.x, player.z).progressPct || 0) * 100);
     },
     setLocalAppearance(nextApp) {
       localAppearance = sanitizeAppearance(nextApp);
@@ -3891,6 +4366,9 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     },
     removeRemotePlayer(id) {
       remoteMgr.removePeer(id);
+      if (spectatorTargetId === String(id)) {
+        spectatorTargetId = null;
+      }
     },
     getSnapshot() {
       return {

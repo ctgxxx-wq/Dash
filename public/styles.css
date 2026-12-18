@@ -2201,3 +2201,636 @@ a,
     border-bottom: 1px solid rgba(22, 27, 24, 0.08);
   }
 }
+
+/* ---------------- Level 7 Hardcore Card ---------------- */
+.level-tile.is-hardcore {
+  background: linear-gradient(145deg, #1b1720 0%, #2a1820 100%);
+  border-color: #ff6b35;
+  color: #fff6ee;
+}
+
+.level-tile.is-hardcore .level-tile-top {
+  color: #ffb067;
+}
+
+.level-tile.is-hardcore .level-tile-title {
+  color: #ffffff;
+}
+
+.level-tile.is-hardcore .level-tile-topic {
+  color: #f3c8b2;
+}
+
+.level-tile.is-hardcore.is-selected {
+  box-shadow: 0 0 0 3px rgba(255, 107, 53, 0.45);
+  border-color: #ff9f43;
+}
+
+.hardcore-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #ff4d2e;
+  color: #ffffff;
+  font-size: 0.66rem;
+  font-weight: 860;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ---------------- Classroom Dialog Round Panel ---------------- */
+.cl-round-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: #f4f7f5;
+  border: 1.5px solid var(--border-strong);
+}
+
+.cl-round-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cl-round-phase-tag {
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: #e5e8e6;
+  color: var(--ink-muted);
+}
+
+.cl-round-phase-tag.is-running {
+  background: #dff6e7;
+  color: #166534;
+}
+
+.cl-round-phase-tag.is-countdown {
+  background: #fff1cc;
+  color: #92400e;
+}
+
+.cl-round-phase-tag.is-ended {
+  background: #e8e6f8;
+  color: #4338ca;
+}
+
+.cl-round-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.cl-round-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.8rem;
+  font-weight: 660;
+  color: var(--ink);
+}
+
+.cl-select {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 640;
+}
+
+.cl-range {
+  width: 100%;
+  accent-color: #161b18;
+  cursor: pointer;
+}
+
+.cl-round-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------------- Shared Round Clock HUD Chip ---------------- */
+.hud-round-timer {
+  background: #161b18;
+  border-color: #f4c44e;
+  color: #f4c44e;
+  font-weight: 850;
+  letter-spacing: 0.02em;
+}
+
+.hud-round-timer.is-urgent {
+  background: #b71c1c;
+  border-color: #ff8a80;
+  color: #ffffff;
+}
+
+/* ---------------- Floating Host Round Bar ---------------- */
+.host-round-bar {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top, 12px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 32;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: min(96vw, 760px);
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: #161b18;
+  border: 2px solid #f4c44e;
+  color: #ffffff;
+  box-shadow: 0 12px 28px rgba(15, 28, 18, 0.28);
+}
+
+.host-round-bar[hidden] {
+  display: none !important;
+}
+
+.host-bar-code {
+  font-size: 0.78rem;
+  font-weight: 860;
+  letter-spacing: 0.05em;
+  color: #f4c44e;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: rgba(244, 196, 78, 0.14);
+}
+
+.host-bar-select {
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #242c27;
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 680;
+}
+
+.host-bar-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 760;
+  color: #d9e4dd;
+}
+
+.host-bar-slider-wrap input[type="range"] {
+  width: 82px;
+  accent-color: #f4c44e;
+  cursor: pointer;
+}
+
+.host-bar-btn {
+  appearance: none;
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1.5px solid transparent;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.host-bar-btn.is-primary {
+  background: #5ef28c;
+  color: #0e1f14;
+}
+
+.host-bar-btn.is-danger {
+  background: #df5246;
+  color: #ffffff;
+}
+
+.host-bar-btn.is-ghost {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.host-bar-clock {
+  font-size: 0.84rem;
+  font-weight: 850;
+  color: #5ce6db;
+  padding: 0 4px;
+}
+
+/* ---------------- Pre-Round Synchronized Waiting Lobby ---------------- */
+.lobby-wait-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 18px 16px max(22px, calc(env(safe-area-inset-bottom, 0px) + 18px));
+  pointer-events: none;
+}
+
+.lobby-wait-overlay[hidden] {
+  display: none !important;
+}
+
+.lobby-wait-card {
+  pointer-events: auto;
+  width: min(94vw, 540px);
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 2px solid #161b18;
+  box-shadow: 0 18px 44px rgba(15, 28, 18, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lobby-wait-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lobby-wait-chip {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-strong);
+  font-size: 0.8rem;
+  font-weight: 760;
+  color: var(--ink);
+}
+
+.lobby-wait-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------------- 5-Second Synchronized Countdown Overlay ---------------- */
+.countdown-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 36;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.countdown-overlay[hidden] {
+  display: none !important;
+}
+
+.countdown-card {
+  padding: 20px 38px;
+  border-radius: 24px;
+  background: rgba(22, 27, 24, 0.94);
+  border: 3px solid #f4c44e;
+  box-shadow: 0 24px 64px rgba(15, 28, 18, 0.42);
+  text-align: center;
+}
+
+.countdown-number {
+  font-size: clamp(4rem, 11vw, 6.2rem);
+  font-weight: 900;
+  line-height: 1;
+  color: #f4c44e;
+  letter-spacing: -0.03em;
+}
+
+.countdown-number.is-go {
+  color: #5ef28c;
+}
+
+.countdown-sub {
+  margin-top: 8px;
+  font-size: 0.96rem;
+  font-weight: 740;
+  color: #eef5f0;
+}
+
+/* ---------------- Early-Finisher Spectator Top Bar ---------------- */
+.spectator-top-bar {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top, 12px));
+  left: 12px;
+  right: 12px;
+  z-index: 26;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+body.has-host-bar .spectator-top-bar {
+  top: max(68px, calc(env(safe-area-inset-top, 12px) + 56px));
+}
+
+.spectator-top-bar[hidden] {
+  display: none !important;
+}
+
+.spec-cluster {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.spec-badge {
+  padding: 6px 12px;
+  border-radius: 11px;
+  background: #161b18;
+  border: 2px solid #f4c44e;
+  color: #f4c44e;
+  font-size: 0.82rem;
+  font-weight: 840;
+}
+
+.spec-runner-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: min(62vw, 560px);
+}
+
+.spec-runner-tab {
+  appearance: none;
+  padding: 6px 11px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 720;
+  cursor: pointer;
+}
+
+.spec-runner-tab.is-active {
+  background: #161b18;
+  border-color: #5ce6db;
+  color: #ffffff;
+}
+
+/* ---------------- Collapsible Blitz Mini-Game Lounge Dock ---------------- */
+.spectator-lounge-dock {
+  position: fixed;
+  bottom: max(12px, env(safe-area-inset-bottom, 12px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 27;
+  width: min(95vw, 660px);
+  border-radius: 18px;
+  background: #ffffff;
+  border: 2px solid #161b18;
+  box-shadow: 0 18px 46px rgba(15, 28, 18, 0.28);
+  overflow: hidden;
+}
+
+.spectator-lounge-dock[hidden] {
+  display: none !important;
+}
+
+.lounge-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: #161b18;
+  color: #ffffff;
+}
+
+.lounge-head-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lounge-title {
+  font-size: 0.86rem;
+  font-weight: 840;
+  color: #f4c44e;
+}
+
+.lounge-energy-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #5ce6db;
+}
+
+.lounge-energy-track {
+  width: 86px;
+  height: 9px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.lounge-energy-fill {
+  height: 100%;
+  background: #5ce6db;
+  transition: width 0.16s ease;
+}
+
+.lounge-bonus-pill {
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(94, 242, 140, 0.16);
+  color: #5ef28c;
+  font-size: 0.76rem;
+  font-weight: 820;
+}
+
+.lounge-toggle-btn {
+  appearance: none;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 760;
+  cursor: pointer;
+}
+
+.lounge-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.spectator-lounge-dock.is-collapsed .lounge-body {
+  display: none;
+}
+
+.lounge-blitz-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1.5px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lounge-blitz-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lounge-blitz-tag {
+  font-size: 0.7rem;
+  font-weight: 820;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--meadow-accent);
+}
+
+.lounge-blitz-feedback {
+  font-size: 0.76rem;
+  font-weight: 760;
+}
+
+.lounge-blitz-feedback.is-pass {
+  color: #195932;
+}
+
+.lounge-blitz-feedback.is-fail {
+  color: #a62620;
+}
+
+.lounge-blitz-prompt {
+  font-size: 1rem;
+  font-weight: 760;
+  color: var(--ink);
+}
+
+.lounge-blitz-opts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.lounge-opt-btn {
+  appearance: none;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lounge-opt-btn:hover {
+  border-color: var(--ink);
+  background: #f0f4f1;
+}
+
+.lounge-powers-head {
+  font-size: 0.76rem;
+  font-weight: 760;
+  color: var(--ink-muted);
+}
+
+.lounge-powers-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.lounge-power-btn {
+  appearance: none;
+  padding: 8px 8px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 780;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.lounge-power-btn.is-buff {
+  border-color: #2c7a4b;
+  background: #eef9f2;
+  color: #14532d;
+}
+
+.lounge-power-btn.is-hazard {
+  border-color: #d96b43;
+  background: #fff4ef;
+  color: #9a3412;
+}
+
+.lounge-power-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.lounge-power-cost {
+  font-size: 0.7rem;
+  font-weight: 820;
+  opacity: 0.8;
+}
+
+/* ---------------- Class Round Podium ---------------- */
+.round-podium-wrap {
+  border: 1.5px solid var(--border-strong);
+  border-radius: 13px;
+  overflow: hidden;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+@media (max-width: 680px) {
+  .cl-round-controls-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .lounge-blitz-opts,
+  .lounge-powers-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

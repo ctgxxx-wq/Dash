@@ -1699,6 +1699,29 @@ export class RemotePlayerManager {
     return this.peers.size;
   }
 
+  getPeerById(id) {
+    return this.peers.get(String(id || "")) || null;
+  }
+
+  getActivePeers(localLevel = 0) {
+    const out = [];
+    for (const peer of this.peers.values()) {
+      const peerLevel = peer.level || 0;
+      if (localLevel && peerLevel && peerLevel !== localLevel) continue;
+      out.push({
+        id: peer.id,
+        name: peer.name || "Runner",
+        x: peer.curX,
+        y: peer.curY,
+        z: peer.curZ,
+        yaw: peer.curYaw,
+        level: peerLevel,
+        visible: Boolean(peer.rig?.root?.visible),
+      });
+    }
+    return out;
+  }
+
   step(dt = 0.016, t = 0, ctx = {}) {
     const safeDt = Math.max(0.0005, Math.min(0.1, Number(dt) || 0.016));
     const localRoomId = ctx.localRoomId || null;

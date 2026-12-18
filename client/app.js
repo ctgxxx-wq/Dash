@@ -42,6 +42,7 @@ const hudLevelLabel = document.getElementById("hud-level-label");
 const hudGatesTitle = document.getElementById("hud-gates-title");
 const hudGatePips = document.getElementById("hud-gate-pips");
 const hudComboPill = document.getElementById("hud-combo-pill");
+const hudRoundTimer = document.getElementById("hud-round-timer");
 const hudClassBadge = document.getElementById("hud-class-badge");
 const hudCenter = document.getElementById("hud-center");
 const trackBar = document.querySelector(".track-bar");
@@ -63,6 +64,15 @@ const muteBtn = document.getElementById("mute-btn");
 const muteIconOn = document.getElementById("mute-icon-on");
 const muteIconOff = document.getElementById("mute-icon-off");
 const hudPauseBtn = document.getElementById("hud-pause-btn");
+
+// Synchronized Classroom Round & Early-Finisher Spectator UI
+const hostRoundBar = document.getElementById("host-round-bar");
+const lobbyWaitOverlay = document.getElementById("lobby-wait-overlay");
+const countdownOverlay = document.getElementById("countdown-overlay");
+const countdownNumber = document.getElementById("countdown-number");
+const countdownSub = document.getElementById("countdown-sub");
+const spectatorTopBar = document.getElementById("spectator-top-bar");
+const spectatorLoungeDock = document.getElementById("spectator-lounge-dock");
 
 // Mobile Touch Controls
 const mobileControls = document.getElementById("mobile-controls");
@@ -133,6 +143,13 @@ function formatRunTimer(sec) {
   return `${String(mins).padStart(2, "0")}:${rem < 10 ? "0" : ""}${rem.toFixed(1)}`;
 }
 
+function formatRoundClock(sec) {
+  const safe = Math.max(0, Math.ceil(Number(sec) || 0));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
+
 let toastTimer = null;
 function showToast(text, durationMs = 3200) {
   if (!text || !weaveToast) return;
@@ -145,7 +162,7 @@ function showToast(text, durationMs = 3200) {
 }
 
 // App State
-let uiState = "title"; // "title" | "playing" | "question" | "math" | "paused" | "gameover"
+let uiState = "title"; // "title" | "lobby_wait" | "countdown" | "playing" | "question" | "math" | "paused" | "spectating" | "gameover"
 let selectedLevel = 1;
 let stations = [];
 let answersByTask = {};
@@ -172,6 +189,37 @@ let sawTouchInput = false;
 let joyPointerId = null;
 let activeWorldPrompt = null;
 let worldPromptWrongTimer = null;
+
+// Synchronized Classroom Round & Early-Finisher Spectator Lounge State
+let serverClockOffsetMs = 0;
+let currentRoundState = null; // { phase, roundNumber, roundLevel, durationSec, countdownEndsAt, roundEndsAt, finishers }
+let activeStartedRoundNumber = 0;
+let finishedCurrentRoundNumber = 0;
+let myRoundFinishRank = null;
+let lastCountdownBeepSec = 99;
+let roundClockInterval = null;
+let lobbyWarmupOpen = false;
+let loungeExpanded = true;
+let loungeEnergy = 35;
+let loungeBonusPts = 0;
+let loungeBlitzItem = null; // { kind: "math"|"de", prompt, options, mathQuestion?, stationId?, taskId? }
+let loungeBlitzBusy = false;
+let loungeFeedback = null; // { pass: boolean, text: string }
+let loungeBlitzCount = 0;
+let hostDraftDurationMin = 7;
+let hostDraftRoundLevel = 1;
+let resultsViewMode = "solo"; // "solo" | "podium" | "own_mid_round"
+
+const SPECTATOR_POWERS = [
+  { kind: "boost", cost: 30, tone: "buff", icon: "⚡", labelKey: "powerBoost" },
+  { kind: "shield", cost: 40, tone: "buff", icon: "🛡️", labelKey: "powerShield" },
+  { kind: "frost", cost: 35, tone: "hazard", icon: "❄️", labelKey: "powerFrost" },
+  { kind: "boing", cost: 45, tone: "hazard", icon: "🦘", labelKey: "powerBoing" },
+];
+
+function getSyncedNowMs() {
+  return Date.now() + serverClockOffsetMs;
+}
 
 function clearTntTimer() {
   if (tntTimerId) {
@@ -230,7 +278,11 @@ function setUiState(nextState) {
   engine?.setGameState(nextState);
 
   titleOverlay.hidden = nextState !== "title";
-  gameHud.hidden = nextState === "title";
+  gameHud.hidden =
+    nextState === "title" ||
+    nextState === "lobby_wait" ||
+    nextState === "countdown" ||
+    nextState === "spectating";
   questionOverlay.hidden = nextState !== "question";
   if (mathOverlay) {
     mathOverlay.hidden = nextState !== "math";
@@ -238,6 +290,15 @@ function setUiState(nextState) {
   }
   pauseOverlay.hidden = nextState !== "paused";
   resultsOverlay.hidden = nextState !== "gameover";
+  if (lobbyWaitOverlay) lobbyWaitOverlay.hidden = nextState !== "lobby_wait";
+  if (countdownOverlay) countdownOverlay.hidden = nextState !== "countdown";
+  if (spectatorTopBar) spectatorTopBar.hidden = nextState !== "spectating";
+  if (spectatorLoungeDock) {
+    const showDock =
+      nextState === "spectating" || (nextState === "lobby_wait" && lobbyWarmupOpen);
+    spectatorLoungeDock.hidden = !showDock;
+  }
+
   if (nextState !== "playing") {
     if (vocabBanner) vocabBanner.hidden = true;
     if (worldPromptBanner) worldPromptBanner.hidden = true;
@@ -245,6 +306,14 @@ function setUiState(nextState) {
     renderWorldPromptBanner(activeWorldPrompt);
   }
 
+  if (nextState === "lobby_wait") renderLobbyWaitOverlay();
+  if (nextState === "spectating") {
+    renderSpectatorTopBar();
+    renderSpectatorLoungeDock();
+  } else if (nextState === "lobby_wait" && lobbyWarmupOpen) {
+    renderSpectatorLoungeDock();
+  }
+  syncHostRoundBar();
   syncMobileControlsVisibility();
 }
 
@@ -420,29 +489,34 @@ function renderTitleLevelGrid() {
     stationStars: {},
   };
   const unlockedMax = Math.max(1, prog.unlockedLevel || 1);
-
-  if (selectedLevel > unlockedMax) selectedLevel = unlockedMax;
+  const selectedStation = stations.find((s) => s.level === selectedLevel);
+  if (selectedLevel > unlockedMax && !selectedStation?.isHardcore) {
+    selectedLevel = unlockedMax;
+  }
 
   titleLevelGrid.innerHTML = stations
     .map((st) => {
-      const locked = st.level > unlockedMax;
+      const isHardcore = Boolean(st.isHardcore);
+      const locked = !isHardcore && st.level > unlockedMax;
       const isSelected = st.level === selectedLevel;
       const stars = Number(prog.stationStars?.[st.id] || 0);
       const starsText = locked
         ? t("levelLocked")
         : stars > 0
           ? "★".repeat(stars) + "☆".repeat(Math.max(0, 3 - stars))
-          : t("levelReady");
+          : isHardcore
+            ? t("hardcoreBadge")
+            : t("levelReady");
       return `
         <button
           type="button"
-          class="level-tile ${isSelected ? "is-selected" : ""}"
+          class="level-tile ${isSelected ? "is-selected" : ""} ${isHardcore ? "is-hardcore" : ""}"
           data-level-select="${st.level}"
           ${locked ? "disabled" : ""}
         >
           <div class="level-tile-top">
             <span>${escapeHtml(t("levelWord", { level: st.level }))}</span>
-            <span class="level-tile-stars">${escapeHtml(starsText)}</span>
+            <span class="${isHardcore && stars === 0 ? "hardcore-pill" : "level-tile-stars"}">${escapeHtml(starsText)}</span>
           </div>
           <div class="level-tile-title">${escapeHtml(st.title)}</div>
           <div class="level-tile-topic">${escapeHtml(pickLang(st.topicDe, st.topicEn))}</div>
@@ -518,13 +592,23 @@ function applyStaticTranslations() {
 
   if (uiState === "question" && activeQuestion) renderQuestionCard();
   else if (uiState === "math" && activeMathQuestion) renderMathCard();
-  else if (uiState === "gameover" && lastResultsSummary) renderResultsOverlay();
-  else if (uiState === "playing" && activeWorldPrompt) renderWorldPromptBanner(activeWorldPrompt);
+  else if (uiState === "gameover") {
+    if (resultsViewMode === "podium") renderRoundPodiumOverlay();
+    else if (lastResultsSummary) renderResultsOverlay();
+  } else if (uiState === "playing" && activeWorldPrompt) renderWorldPromptBanner(activeWorldPrompt);
+  else if (uiState === "lobby_wait") {
+    renderLobbyWaitOverlay();
+    if (lobbyWarmupOpen) renderSpectatorLoungeDock();
+  } else if (uiState === "spectating") {
+    renderSpectatorTopBar();
+    renderSpectatorLoungeDock();
+  }
+  syncHostRoundBar();
 }
 
 function startCourseRun(levelNum = selectedLevel) {
   clearTntTimer();
-  selectedLevel = Math.max(1, Math.min(stations.length || 6, levelNum));
+  selectedLevel = Math.max(1, Math.min(stations.length || 7, levelNum));
   answersByTask = {};
   activeQuestion = null;
   activeMathQuestion = null;
@@ -561,6 +645,547 @@ function startCourseRun(levelNum = selectedLevel) {
   }
   setUiState("playing");
   soundFX.ensureCtx();
+}
+
+// ---------------- Synchronized Classroom Lobby, Host Round Bar & Early-Finisher Spectator Lounge ----------------
+
+function getRoundRemainingSec() {
+  if (!currentRoundState || !currentRoundState.roundEndsAt) return 0;
+  return Math.max(0, (currentRoundState.roundEndsAt - getSyncedNowMs()) / 1000);
+}
+
+function nextLoungeBlitzQuestion() {
+  loungeBlitzCount += 1;
+  const preferGerman = loungeBlitzCount % 2 === 1 && stations.length > 0;
+  if (preferGerman) {
+    const choicePool = [];
+    for (const st of stations) {
+      for (const task of st.tasks || []) {
+        if (task.kind === "choice" && Array.isArray(task.options) && task.options.length >= 2) {
+          choicePool.push({ station: st, task });
+        }
+      }
+    }
+    if (choicePool.length > 0) {
+      const pick = choicePool[Math.floor(Math.random() * choicePool.length)];
+      loungeBlitzItem = {
+        kind: "de",
+        prompt: pick.task.promptDe,
+        options: pick.task.options,
+        stationId: pick.station.id,
+        taskId: pick.task.id,
+      };
+      return;
+    }
+  }
+  const mathQ = generateMathQuizQuestion(currentRoundState?.roundLevel || selectedLevel || 1);
+  loungeBlitzItem = {
+    kind: "math",
+    prompt: mathQ.prompt,
+    options: mathQ.options.map((v) => String(v)),
+    mathQuestion: mathQ,
+  };
+}
+
+function syncHostRoundBar() {
+  if (!hostRoundBar) return;
+  const hosting = classroomCtrl?.isHostingRoom?.() && latestSessionInfo?.room?.code;
+  const show = Boolean(hosting && uiState !== "title");
+  hostRoundBar.hidden = !show;
+  document.body.classList.toggle("has-host-bar", show);
+  if (!show) return;
+
+  const room = latestSessionInfo.room;
+  const round = currentRoundState || room.round || { phase: "lobby", roundLevel: 1, durationSec: 420 };
+  hostDraftDurationMin = Math.max(2, Math.min(15, Math.round((round.durationSec || 420) / 60)));
+  hostDraftRoundLevel = round.roundLevel || 1;
+  const levelOpts = (stations.length ? stations : Array.from({ length: 7 }, (_, i) => ({ level: i + 1, title: `Level ${i + 1}`, isHardcore: i === 6 })))
+    .map((s) => {
+      const hc = s.isHardcore ? ` (${t("hardcoreBadge")})` : "";
+      return `<option value="${s.level}" ${hostDraftRoundLevel === s.level ? "selected" : ""}>${escapeHtml(`L${s.level} · ${s.title}${hc}`)}</option>`;
+    })
+    .join("");
+  const clockStr =
+    round.phase === "running" && round.roundEndsAt
+      ? `<span class="host-bar-clock tabular-nums" data-host-bar-clock>${formatRoundClock(getRoundRemainingSec())}</span>`
+      : "";
+
+  hostRoundBar.innerHTML = `
+    <span class="host-bar-code">${escapeHtml(room.code)} · ${room.studentCount ?? (room.students?.length || 0)}</span>
+    <select class="host-bar-select" data-host-bar-level aria-label="${escapeHtml(t("roundLevelLabel"))}">${levelOpts}</select>
+    <label class="host-bar-slider-wrap">
+      <input type="range" min="2" max="15" step="1" value="${hostDraftDurationMin}" data-host-bar-duration />
+      <span class="tabular-nums" data-host-bar-min>${escapeHtml(t("roundMinUnit", { min: hostDraftDurationMin }))}</span>
+    </label>
+    ${clockStr}
+    ${
+      round.phase === "running" || round.phase === "countdown"
+        ? `<button type="button" class="host-bar-btn is-danger" data-host-bar-end>${escapeHtml(t("roundEndBtn"))}</button>`
+        : `<button type="button" class="host-bar-btn is-primary" data-host-bar-start>${escapeHtml(round.phase === "ended" ? t("roundRestartBtn") : t("roundStartBtn"))}</button>`
+    }
+    ${
+      round.phase !== "lobby"
+        ? `<button type="button" class="host-bar-btn is-ghost" data-host-bar-lobby>${escapeHtml(t("roundLobbyBtn"))}</button>`
+        : ""
+    }
+    <button type="button" class="host-bar-btn is-ghost" data-host-bar-roster>${escapeHtml(t("rosterPrefix", { code: room.code }))}</button>
+  `;
+}
+
+function renderLobbyWaitOverlay() {
+  if (!lobbyWaitOverlay || uiState !== "lobby_wait") return;
+  const room = latestSessionInfo?.room || classroomCtrl?.getActiveRoom?.();
+  const round = currentRoundState || room?.round || { phase: "lobby", roundLevel: 1, durationSec: 420 };
+  const hosting = classroomCtrl?.isHostingRoom?.();
+  const durMin = Math.max(2, Math.min(15, Math.round((round.durationSec || 420) / 60)));
+  const count = Math.max(mpClient?.getOnlineCount?.() || 1, room?.studentCount || room?.students?.length || 0);
+  const st = stations.find((s) => s.level === (round.roundLevel || 1));
+
+  lobbyWaitOverlay.innerHTML = `
+    <div class="lobby-wait-card">
+      <div class="cl-eyebrow">${escapeHtml(t("lobbyWaitEyebrow", { code: room?.code || "----" }))}</div>
+      <h2 class="cl-title">${escapeHtml(t("lobbyWaitTitle"))}</h2>
+      <p class="cl-lead">${escapeHtml(hosting ? t("lobbyWaitHostSub") : t("lobbyWaitSub"))}</p>
+      <div class="lobby-wait-meta-row">
+        <span class="lobby-wait-chip tabular-nums">${escapeHtml(t("lobbyWaitPlayers", { count }))}</span>
+        <span class="lobby-wait-chip tabular-nums">${escapeHtml(t("lobbyWaitConfig", { level: round.roundLevel || 1, min: durMin }))}${st ? ` · ${escapeHtml(st.title)}` : ""}</span>
+      </div>
+      <div class="lobby-wait-actions">
+        ${
+          hosting
+            ? `<button type="button" class="cl-btn cl-btn-primary" data-lobby-start-round>${escapeHtml(t("roundStartBtn"))}</button>`
+            : ""
+        }
+        <button type="button" class="cl-btn cl-btn-secondary" data-lobby-toggle-warmup>
+          ${escapeHtml(lobbyWarmupOpen ? t("lobbyWarmupClose") : t("lobbyWarmupOpen"))}
+        </button>
+        <button type="button" class="cl-btn cl-btn-secondary" data-lobby-avatar>${escapeHtml(t("customizeRunnerBtn"))}</button>
+        <button type="button" class="cl-btn cl-btn-ghost" data-lobby-class>${escapeHtml(t("classroomRosterBtn"))}</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderSpectatorTopBar() {
+  if (!spectatorTopBar || uiState !== "spectating") return;
+  const activeRunners = engine?.getActiveRemoteRunners?.() || [];
+  const currentTargetId = engine?.getSpectatorTargetId?.() || null;
+  if (activeRunners.length > 0 && !activeRunners.some((r) => r.id === currentTargetId)) {
+    engine.setSpectatorTarget(activeRunners[0].id);
+  }
+  const selectedId = engine?.getSpectatorTargetId?.() || null;
+  const hostingOnly = classroomCtrl?.isHostingRoom?.() && !classroomCtrl?.isJoinedPlayer?.();
+  const badgeText = hostingOnly
+    ? t("specTeacherWatching")
+    : t("specFinishedRank", { rank: myRoundFinishRank || 1 });
+  const clockText = formatRoundClock(getRoundRemainingSec());
+
+  const tabsHtml = activeRunners.length
+    ? activeRunners
+        .map((r) => {
+          const isActive = r.id === selectedId;
+          return `<button type="button" class="spec-runner-tab tabular-nums ${isActive ? "is-active" : ""}" data-spec-target="${escapeHtml(r.id)}">${escapeHtml(r.name)} · ${r.progressPct}%</button>`;
+        })
+        .join("")
+    : `<span class="hud-chip">${escapeHtml(t("specNoRunners"))}</span>`;
+
+  spectatorTopBar.innerHTML = `
+    <div class="spec-cluster">
+      <span class="spec-badge">${escapeHtml(badgeText)}</span>
+      <span class="hud-chip hud-round-timer tabular-nums" data-spec-round-clock>${escapeHtml(clockText)}</span>
+    </div>
+    <div class="spec-cluster spec-runner-tabs">${tabsHtml}</div>
+    <div class="spec-cluster">
+      ${
+        lastResultsSummary
+          ? `<button type="button" class="ui-chip-btn" data-spec-own-results>${escapeHtml(t("specOwnSummary"))}</button>`
+          : ""
+      }
+      <button type="button" class="ui-chip-btn" data-spec-class>${escapeHtml(t("classroomRosterBtn"))}</button>
+    </div>
+  `;
+}
+
+function renderSpectatorLoungeDock() {
+  if (!spectatorLoungeDock) return;
+  const isWarmup = uiState === "lobby_wait";
+  if (uiState !== "spectating" && !(isWarmup && lobbyWarmupOpen)) {
+    spectatorLoungeDock.hidden = true;
+    return;
+  }
+  spectatorLoungeDock.hidden = false;
+  spectatorLoungeDock.classList.toggle("is-collapsed", !loungeExpanded);
+  if (!loungeBlitzItem) nextLoungeBlitzQuestion();
+
+  const activeRunners = engine?.getActiveRemoteRunners?.() || [];
+  const targetId = engine?.getSpectatorTargetId?.() || null;
+  const targetRunner = activeRunners.find((r) => r.id === targetId) || activeRunners[0] || null;
+  const energyPct = Math.max(0, Math.min(100, loungeEnergy));
+  const tagText = loungeBlitzItem.kind === "de" ? t("specBlitzDeTag") : t("specBlitzMathTag");
+
+  const optsHtml = (loungeBlitzItem.options || [])
+    .map(
+      (opt) =>
+        `<button type="button" class="lounge-opt-btn" data-lounge-opt="${escapeHtml(opt)}" ${loungeBlitzBusy ? "disabled" : ""}>${escapeHtml(opt)}</button>`,
+    )
+    .join("");
+
+  const powersHtml = !isWarmup
+    ? `
+      <div class="lounge-powers-head">
+        ${escapeHtml(targetRunner ? t("specPowersTitle", { name: targetRunner.name }) : t("specSelectTarget"))}
+      </div>
+      <div class="lounge-powers-grid">
+        ${SPECTATOR_POWERS.map((p) => {
+          const disabled = !targetRunner || loungeEnergy < p.cost;
+          return `
+            <button
+              type="button"
+              class="lounge-power-btn is-${p.tone}"
+              data-lounge-power="${p.kind}"
+              ${disabled ? "disabled" : ""}
+            >
+              <span>${p.icon} ${escapeHtml(t(p.labelKey))}</span>
+              <span class="lounge-power-cost tabular-nums">${p.cost} ⚡</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    `
+    : "";
+
+  spectatorLoungeDock.innerHTML = `
+    <div class="lounge-bar-head">
+      <div class="lounge-head-left">
+        <span class="lounge-title">${escapeHtml(isWarmup ? t("specBlitzWarmupTitle") : t("specBlitzTitle"))}</span>
+        ${
+          !isWarmup
+            ? `
+          <span class="lounge-energy-wrap tabular-nums">
+            <span>⚡ ${loungeEnergy}/100</span>
+            <span class="lounge-energy-track"><span class="lounge-energy-fill" style="width:${energyPct}%"></span></span>
+          </span>
+        `
+            : ""
+        }
+        <span class="lounge-bonus-pill tabular-nums">${escapeHtml(t("specBonusPts", { pts: loungeBonusPts }))}</span>
+      </div>
+      <button type="button" class="lounge-toggle-btn" data-lounge-toggle>
+        ${escapeHtml(loungeExpanded ? t("specDockCollapse") : t("specDockExpand"))}
+      </button>
+    </div>
+    <div class="lounge-body">
+      <div class="lounge-blitz-card">
+        <div class="lounge-blitz-top">
+          <span class="lounge-blitz-tag">${escapeHtml(tagText)}</span>
+          ${
+            loungeFeedback
+              ? `<span class="lounge-blitz-feedback ${loungeFeedback.pass ? "is-pass" : "is-fail"}">${escapeHtml(loungeFeedback.text)}</span>`
+              : ""
+          }
+        </div>
+        <div class="lounge-blitz-prompt">${escapeHtml(loungeBlitzItem.prompt)}</div>
+        <div class="lounge-blitz-opts">${optsHtml}</div>
+      </div>
+      ${powersHtml}
+    </div>
+  `;
+}
+
+async function handleLoungeBlitzAnswer(chosen) {
+  if (!loungeBlitzItem || loungeBlitzBusy) return;
+  loungeBlitzBusy = true;
+  let isCorrect = false;
+  if (loungeBlitzItem.kind === "math" && loungeBlitzItem.mathQuestion) {
+    isCorrect = checkMathQuizAnswer(loungeBlitzItem.mathQuestion, Number(chosen));
+  } else if (loungeBlitzItem.kind === "de" && loungeBlitzItem.stationId && loungeBlitzItem.taskId) {
+    const res = await classroomCtrl.checkSingleTask(
+      loungeBlitzItem.stationId,
+      loungeBlitzItem.taskId,
+      chosen,
+    );
+    isCorrect = Boolean(res?.ok && res.correct);
+  }
+  loungeBlitzBusy = false;
+
+  if (isCorrect) {
+    soundFX.playCorrect();
+    loungeEnergy = Math.min(100, loungeEnergy + 25);
+    loungeBonusPts += 15;
+    loungeFeedback = { pass: true, text: t("specBlitzCorrect") };
+    if (classroomCtrl?.isJoinedPlayer?.()) {
+      void classroomCtrl.addLoungeBonus(15);
+    }
+  } else {
+    soundFX.playWrong();
+    loungeFeedback = { pass: false, text: t("specBlitzWrong") };
+  }
+  nextLoungeBlitzQuestion();
+  renderSpectatorLoungeDock();
+}
+
+function handleLoungePowerCast(powerKind) {
+  const spec = SPECTATOR_POWERS.find((p) => p.kind === powerKind);
+  if (!spec) return;
+  if (loungeEnergy < spec.cost) {
+    showToast(t("powerNeedEnergy"), 1800);
+    return;
+  }
+  const activeRunners = engine?.getActiveRemoteRunners?.() || [];
+  const targetId = engine?.getSpectatorTargetId?.() || activeRunners[0]?.id || null;
+  const targetRunner = activeRunners.find((r) => r.id === targetId);
+  if (!targetRunner) {
+    showToast(t("powerNeedRunner"), 1800);
+    return;
+  }
+  const sent = mpClient?.sendPowerCast?.({ targetId: targetRunner.id, powerKind });
+  if (!sent) return;
+  loungeEnergy = Math.max(0, loungeEnergy - spec.cost);
+  soundFX.playPowerCast();
+  showToast(
+    t("powerSentToast", { power: t(spec.labelKey), name: targetRunner.name }),
+    2000,
+  );
+  renderSpectatorLoungeDock();
+}
+
+function renderRoundPodiumOverlay() {
+  if (!resultsCard) return;
+  resultsViewMode = "podium";
+  const round = currentRoundState || { roundNumber: 1, roundLevel: selectedLevel, finishers: [] };
+  const st = stations.find((s) => s.level === (round.roundLevel || 1));
+  const hosting = classroomCtrl?.isHostingRoom?.();
+  const finishers = Array.isArray(round.finishers) ? round.finishers : [];
+  const selfStudentId = classroomCtrl?.getActiveStudent?.()?.id || null;
+
+  const rowsHtml = finishers.length
+    ? finishers
+        .map((f) => {
+          const isMe = selfStudentId && f.studentId === selfStudentId;
+          const starsStr = "★".repeat(Math.max(0, Math.min(3, f.stars || 0)));
+          return `
+            <tr class="${isMe ? "is-self" : ""}">
+              <td class="tabular-nums"><strong>#${f.rank}</strong></td>
+              <td>
+                <span class="cr-dot" style="background:${escapeHtml(f.color || "#3b82f6")}"></span>
+                <span>${escapeHtml(f.name)}${isMe ? escapeHtml(t("clYouSuffix")) : ""}</span>
+              </td>
+              <td class="tabular-nums">${formatRunTimer(f.elapsedSec)}</td>
+              <td>${starsStr || "—"}</td>
+              <td class="tabular-nums">+${f.loungeBonus || 0}</td>
+            </tr>
+          `;
+        })
+        .join("")
+    : `<tr><td colspan="5" class="cr-empty-row">${escapeHtml(t("roundPodiumEmpty"))}</td></tr>`;
+
+  resultsCard.innerHTML = `
+    <div class="cl-eyebrow">${escapeHtml(t("roundEndedEyebrow", { num: round.roundNumber || 1 }))}</div>
+    <h2 class="gr-summary-title">${escapeHtml(t("roundEndedTitle"))}</h2>
+    <p class="gr-summary-sub">
+      ${escapeHtml(t("roundEndedSub", { level: round.roundLevel || 1, title: st?.title || "", count: finishers.length }))}
+    </p>
+
+    <div class="round-podium-wrap">
+      <table class="cl-table">
+        <thead>
+          <tr>
+            <th>${escapeHtml(t("roundPodiumColRank"))}</th>
+            <th>${escapeHtml(t("roundPodiumColRunner"))}</th>
+            <th>${escapeHtml(t("roundPodiumColTime"))}</th>
+            <th>${escapeHtml(t("roundPodiumColStars"))}</th>
+            <th>${escapeHtml(t("roundPodiumColBonus"))}</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
+
+    <div class="gr-footer-actions">
+      ${
+        hosting
+          ? `
+            <button type="button" class="start-run-btn" data-podium-host-start>${escapeHtml(t("roundStartAgainHost"))}</button>
+            <button type="button" class="cl-btn cl-btn-secondary cl-btn-lg" data-podium-host-lobby>${escapeHtml(t("roundReturnLobbyHost"))}</button>
+          `
+          : `<p class="gr-summary-sub">${escapeHtml(t("roundWaitingNext"))}</p>`
+      }
+      ${
+        lastResultsSummary
+          ? `<button type="button" class="cl-btn cl-btn-ghost cl-btn-lg" data-podium-own-review>${escapeHtml(t("specOwnSummary"))}</button>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+function tickSynchronizedRoundClock() {
+  if (!classroomCtrl?.isInClassroom?.() || !currentRoundState) {
+    if (hudRoundTimer) hudRoundTimer.hidden = true;
+    return;
+  }
+  const now = getSyncedNowMs();
+  const round = currentRoundState;
+
+  if (round.phase === "countdown" && round.countdownEndsAt) {
+    const remMs = round.countdownEndsAt - now;
+    const remSec = Math.ceil(remMs / 1000);
+    if (countdownNumber) {
+      if (remSec <= 0) {
+        countdownNumber.textContent = t("countdownGo");
+        countdownNumber.classList.add("is-go");
+      } else {
+        countdownNumber.textContent = String(remSec);
+        countdownNumber.classList.remove("is-go");
+      }
+    }
+    if (remSec < lastCountdownBeepSec && remSec >= 0) {
+      lastCountdownBeepSec = remSec;
+      soundFX.playCountdownTick(remSec <= 0);
+    }
+    if (hudRoundTimer) hudRoundTimer.hidden = true;
+    return;
+  }
+
+  if (round.phase === "running" && round.roundEndsAt) {
+    const remSec = Math.max(0, (round.roundEndsAt - now) / 1000);
+    const formatted = formatRoundClock(remSec);
+    if (hudRoundTimer) {
+      hudRoundTimer.textContent = `${t("roundClockPrefix")} ${formatted}`;
+      hudRoundTimer.classList.toggle("is-urgent", remSec <= 30);
+      hudRoundTimer.hidden = false;
+    }
+    const specClock = spectatorTopBar?.querySelector("[data-spec-round-clock]");
+    if (specClock) {
+      specClock.textContent = formatted;
+      specClock.classList.toggle("is-urgent", remSec <= 30);
+    }
+    const hostClock = hostRoundBar?.querySelector("[data-host-bar-clock]");
+    if (hostClock) hostClock.textContent = formatted;
+    if (uiState === "spectating") {
+      renderSpectatorTopBar();
+    }
+    return;
+  }
+
+  if (hudRoundTimer) hudRoundTimer.hidden = true;
+}
+
+function ensureRoundClockInterval() {
+  if (roundClockInterval) return;
+  roundClockInterval = setInterval(tickSynchronizedRoundClock, 250);
+}
+
+function applyClassroomRoundState(round, serverNow = Date.now(), room = null) {
+  if (typeof serverNow === "number" && Number.isFinite(serverNow)) {
+    serverClockOffsetMs = serverNow - Date.now();
+  }
+  if (room) {
+    latestSessionInfo = { ...latestSessionInfo, room };
+  }
+  if (!round || !classroomCtrl?.isInClassroom?.()) {
+    currentRoundState = null;
+    if (hudRoundTimer) hudRoundTimer.hidden = true;
+    syncHostRoundBar();
+    return;
+  }
+
+  const prevPhase = currentRoundState?.phase || null;
+  const prevRoundNum = currentRoundState?.roundNumber || 0;
+  currentRoundState = round;
+  ensureRoundClockInterval();
+
+  const hostingOnly = classroomCtrl.isHostingRoom() && !classroomCtrl.isJoinedPlayer();
+  const targetLvl = Math.max(1, Math.min(stations.length || 7, round.roundLevel || 1));
+
+  if (round.phase === "lobby") {
+    activeStartedRoundNumber = 0;
+    finishedCurrentRoundNumber = 0;
+    myRoundFinishRank = null;
+    if (selectedLevel !== targetLvl) {
+      selectedLevel = targetLvl;
+      engine.loadLevel(targetLvl);
+    } else if (prevPhase !== "lobby") {
+      engine.loadLevel(targetLvl);
+    }
+    if (!avatarDialog?.open && !classroomDialog?.open && uiState !== "lobby_wait") {
+      setUiState("lobby_wait");
+    } else if (uiState === "lobby_wait") {
+      renderLobbyWaitOverlay();
+    }
+    syncHostRoundBar();
+    return;
+  }
+
+  if (round.phase === "countdown") {
+    if (prevRoundNum !== round.roundNumber) {
+      finishedCurrentRoundNumber = 0;
+      myRoundFinishRank = null;
+      loungeEnergy = 35;
+      loungeBonusPts = 0;
+      loungeFeedback = null;
+    }
+    lastCountdownBeepSec = 99;
+    selectedLevel = targetLvl;
+    engine.loadLevel(targetLvl);
+    const st = stations.find((s) => s.level === targetLvl);
+    if (countdownSub) {
+      countdownSub.textContent = t("countdownSub", {
+        num: round.roundNumber || 1,
+        level: targetLvl,
+        title: st?.title || "",
+      });
+    }
+    if (classroomDialog?.open) classroomDialog.close();
+    if (avatarDialog?.open) avatarDialog.close();
+    setUiState("countdown");
+    tickSynchronizedRoundClock();
+    return;
+  }
+
+  if (round.phase === "running") {
+    if (hostingOnly) {
+      if (selectedLevel !== targetLvl || prevPhase !== "running") {
+        selectedLevel = targetLvl;
+        engine.loadLevel(targetLvl);
+      }
+      if (uiState !== "spectating") {
+        setUiState("spectating");
+      } else {
+        renderSpectatorTopBar();
+      }
+      syncHostRoundBar();
+      tickSynchronizedRoundClock();
+      return;
+    }
+
+    if (finishedCurrentRoundNumber === round.roundNumber) {
+      if (uiState === "spectating") {
+        renderSpectatorTopBar();
+      }
+      syncHostRoundBar();
+      tickSynchronizedRoundClock();
+      return;
+    }
+
+    if (activeStartedRoundNumber !== round.roundNumber) {
+      activeStartedRoundNumber = round.roundNumber;
+      if (classroomDialog?.open) classroomDialog.close();
+      if (avatarDialog?.open) avatarDialog.close();
+      startCourseRun(targetLvl);
+    }
+    syncHostRoundBar();
+    tickSynchronizedRoundClock();
+    return;
+  }
+
+  if (round.phase === "ended") {
+    if (uiState !== "gameover" || resultsViewMode !== "podium") {
+      setUiState("gameover");
+    }
+    renderRoundPodiumOverlay();
+    syncHostRoundBar();
+  }
 }
 
 // ---------------- Question Gate & Mastery Trial Modal ----------------
@@ -1249,13 +1874,21 @@ function renderResultsOverlay() {
 
     <div class="gr-footer-actions">
       ${
-        passed && nextStation
-          ? `<button type="button" class="start-run-btn" data-start="true" data-res-next="${nextStation.level}">${escapeHtml(t("nextLevelBtn", { level: nextStation.level, title: nextStation.title }))}</button>`
-          : `<button type="button" class="start-run-btn" data-start="true" data-res-retry>${escapeHtml(t("runAgainBtn", { level: station.level }))}</button>`
+        resultsViewMode === "own_mid_round" && currentRoundState?.phase === "running"
+          ? `<button type="button" class="start-run-btn" data-res-back-spec>${escapeHtml(t("specBackToWatch"))}</button>`
+          : resultsViewMode === "own_mid_round" && currentRoundState?.phase === "ended"
+            ? `<button type="button" class="start-run-btn" data-res-back-podium>${escapeHtml(t("roundEndedTitle"))}</button>`
+            : `
+              ${
+                passed && nextStation
+                  ? `<button type="button" class="start-run-btn" data-start="true" data-res-next="${nextStation.level}">${escapeHtml(t("nextLevelBtn", { level: nextStation.level, title: nextStation.title }))}</button>`
+                  : `<button type="button" class="start-run-btn" data-start="true" data-res-retry>${escapeHtml(t("runAgainBtn", { level: station.level }))}</button>`
+              }
+              <button type="button" class="cl-btn cl-btn-secondary cl-btn-lg" data-res-title>
+                ${escapeHtml(t("levelSelectBtn"))}
+              </button>
+            `
       }
-      <button type="button" class="cl-btn cl-btn-secondary cl-btn-lg" data-res-title>
-        ${escapeHtml(t("levelSelectBtn"))}
-      </button>
     </div>
   `;
 }
@@ -1264,6 +1897,10 @@ async function handleFinishComplete(runSummary) {
   const station = stations.find((s) => s.level === runSummary.level);
   if (!station) return;
 
+  const inRunningClassRound =
+    classroomCtrl?.isJoinedPlayer?.() && currentRoundState?.phase === "running";
+
+  resultsViewMode = inRunningClassRound ? "own_mid_round" : "solo";
   resultsCard.innerHTML = `
     <div class="cl-eyebrow">${escapeHtml(t("finishReachedEyebrow"))}</div>
     <h2 class="gr-summary-title">${escapeHtml(t("checkingResultsTitle", { level: station.level }))}</h2>
@@ -1297,6 +1934,22 @@ async function handleFinishComplete(runSummary) {
     tntDefusedCount: snap.tntDefusedCount || 0,
     vocabCollectedCount: snap.vocabCollectedCount || 0,
   };
+
+  if (inRunningClassRound && currentRoundState?.phase === "running") {
+    finishedCurrentRoundNumber = currentRoundState.roundNumber;
+    const finRes = await classroomCtrl.recordRoundFinish({
+      elapsedSec: runSummary.elapsedSec,
+      stars,
+    });
+    myRoundFinishRank = finRes?.finisher?.rank || (currentRoundState.finishers?.length || 0) + 1;
+    loungeExpanded = true;
+    loungeFeedback = null;
+    nextLoungeBlitzQuestion();
+    showToast(t("earlyFinishToast", { rank: myRoundFinishRank }), 3400);
+    setUiState("spectating");
+    return;
+  }
+
   renderResultsOverlay();
 }
 
@@ -1502,9 +2155,14 @@ const characterBuilder = createCharacterBuilderController({
     mpClient?.sendProfile?.(app);
     if (pendingEnterRunAfterAvatar) {
       pendingEnterRunAfterAvatar = false;
-      const prog = classroomCtrl.getProgressState();
-      const targetLvl = Math.min(stations.length || 6, Math.max(1, prog.unlockedLevel || 1));
-      startCourseRun(targetLvl);
+      const roomRound = classroomCtrl.getRoomRoundState();
+      if (classroomCtrl.isInClassroom() && roomRound) {
+        applyClassroomRoundState(roomRound, Date.now(), classroomCtrl.getActiveRoom());
+      } else {
+        const prog = classroomCtrl.getProgressState();
+        const targetLvl = Math.min(stations.length || 7, Math.max(1, prog.unlockedLevel || 1));
+        startCourseRun(targetLvl);
+      }
     }
   },
 });
@@ -1512,9 +2170,14 @@ const characterBuilder = createCharacterBuilderController({
 avatarDialog?.addEventListener("close", () => {
   if (pendingEnterRunAfterAvatar) {
     pendingEnterRunAfterAvatar = false;
-    const prog = classroomCtrl.getProgressState();
-    const targetLvl = Math.min(stations.length || 6, Math.max(1, prog.unlockedLevel || 1));
-    startCourseRun(targetLvl);
+    const roomRound = classroomCtrl.getRoomRoundState();
+    if (classroomCtrl.isInClassroom() && roomRound) {
+      applyClassroomRoundState(roomRound, Date.now(), classroomCtrl.getActiveRoom());
+    } else {
+      const prog = classroomCtrl.getProgressState();
+      const targetLvl = Math.min(stations.length || 7, Math.max(1, prog.unlockedLevel || 1));
+      startCourseRun(targetLvl);
+    }
   }
 });
 
@@ -1534,7 +2197,11 @@ const classroomCtrl = createClassroomController({
     if (st) {
       selectedLevel = st.level;
       renderTitleLevelGrid();
-      startCourseRun(st.level);
+      if (classroomCtrl.isInClassroom() && currentRoundState?.phase === "lobby") {
+        setUiState("lobby_wait");
+      } else {
+        startCourseRun(st.level);
+      }
     }
   },
   onOpenAvatarBuilder() {
@@ -1554,6 +2221,9 @@ const classroomCtrl = createClassroomController({
   onRoomSettingsChanged({ slapEnabled }) {
     engine.setSlapEnabled(slapEnabled);
     syncSlapUi(slapEnabled, 0);
+  },
+  onRoundStateChanged({ round, serverNow, room }) {
+    applyClassroomRoundState(round, serverNow, room);
   },
   onPlayerSessionChanged({ joined, hosting, student, room, reconnectRoom }) {
     latestSessionInfo = {
@@ -1578,6 +2248,15 @@ const classroomCtrl = createClassroomController({
     engine.setSlapEnabled(slapOn);
     syncSlapUi(slapOn, 0);
     renderTitleLevelGrid();
+    if (room?.round && (joined || hosting)) {
+      applyClassroomRoundState(room.round, room.serverNow || Date.now(), room);
+    } else if (!joined && !hosting) {
+      currentRoundState = null;
+      syncHostRoundBar();
+      if (uiState === "lobby_wait" || uiState === "countdown" || uiState === "spectating") {
+        setUiState("title");
+      }
+    }
     if (reconnectRoom) mpClient?.reconnectRoom?.();
   },
 });
@@ -1591,6 +2270,8 @@ mpClient = createMultiplayerClient({
   onWorldMessage(msg) {
     if (msg?.type === "classroom_progress") {
       classroomCtrl.handleRoomProgressMessage(msg);
+      if (uiState === "lobby_wait") renderLobbyWaitOverlay();
+      syncHostRoundBar();
     }
   },
   onWelcome(msg) {
@@ -1608,6 +2289,8 @@ mpClient = createMultiplayerClient({
   onPeerJoin(player, msg) {
     engine.upsertRemotePlayer(player);
     updateOnlineCount(msg?.onlineCount);
+    if (uiState === "lobby_wait") renderLobbyWaitOverlay();
+    if (uiState === "spectating") renderSpectatorTopBar();
   },
   onPeerPose(poseMsg) {
     engine.updateRemotePlayerPose(poseMsg);
@@ -1627,9 +2310,32 @@ mpClient = createMultiplayerClient({
       showToast(settingsMsg.slapEnabled ? t("toastSlapOn") : t("toastSlapOff"), 2200);
     }
   },
+  onRoundState(roundMsg) {
+    classroomCtrl.handleRoundStateMessage(roundMsg);
+  },
+  onPowerEffect(powerMsg, selfId) {
+    if (!powerMsg || !powerMsg.powerKind) return;
+    if (powerMsg.targetId === selfId && uiState === "playing") {
+      engine.applyIncomingPowerEffect({
+        powerKind: powerMsg.powerKind,
+        senderName: powerMsg.senderName,
+      });
+      const toastKey =
+        powerMsg.powerKind === "boost"
+          ? "powerReceivedBoost"
+          : powerMsg.powerKind === "shield"
+            ? "powerReceivedShield"
+            : powerMsg.powerKind === "frost"
+              ? "powerReceivedFrost"
+              : "powerReceivedBoing";
+      showToast(t(toastKey, { name: powerMsg.senderName || "Runner" }), 2600);
+    }
+  },
   onPeerLeave(id, msg) {
     engine.removeRemotePlayer(id);
     updateOnlineCount(msg?.onlineCount);
+    if (uiState === "lobby_wait") renderLobbyWaitOverlay();
+    if (uiState === "spectating") renderSpectatorTopBar();
   },
   onOnlineCountChange: updateOnlineCount,
 });
@@ -1641,6 +2347,7 @@ function updateOnlineCount(count) {
   }
   if (onlineCountEl) onlineCountEl.textContent = String(Math.max(1, Math.trunc(count)));
   onlinePill.hidden = false;
+  if (uiState === "lobby_wait") renderLobbyWaitOverlay();
 }
 
 // ---------------- Event Listeners ----------------
@@ -1657,7 +2364,117 @@ titleLevelGrid?.addEventListener("click", (e) => {
 });
 
 startRunBtn?.addEventListener("click", () => {
+  if (classroomCtrl.isInClassroom() && currentRoundState) {
+    applyClassroomRoundState(currentRoundState, Date.now(), classroomCtrl.getActiveRoom());
+    return;
+  }
   startCourseRun(selectedLevel);
+});
+
+// Floating Host Round Bar Listeners
+hostRoundBar?.addEventListener("input", (e) => {
+  const el = e.target;
+  if (el instanceof HTMLInputElement && el.hasAttribute("data-host-bar-duration")) {
+    hostDraftDurationMin = Math.max(2, Math.min(15, Number(el.value) || 7));
+    const lbl = hostRoundBar.querySelector("[data-host-bar-min]");
+    if (lbl) lbl.textContent = t("roundMinUnit", { min: hostDraftDurationMin });
+  }
+});
+
+hostRoundBar?.addEventListener("change", (e) => {
+  const el = e.target;
+  if (el instanceof HTMLInputElement && el.hasAttribute("data-host-bar-duration")) {
+    hostDraftDurationMin = Math.max(2, Math.min(15, Number(el.value) || 7));
+    void classroomCtrl.controlRound("config", { durationSec: hostDraftDurationMin * 60 });
+  } else if (el instanceof HTMLSelectElement && el.hasAttribute("data-host-bar-level")) {
+    hostDraftRoundLevel = Number(el.value) || 1;
+    void classroomCtrl.controlRound("config", { roundLevel: hostDraftRoundLevel });
+  }
+});
+
+hostRoundBar?.addEventListener("click", (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  if (target.closest("[data-host-bar-start]")) {
+    void classroomCtrl.controlRound("start", {
+      durationSec: hostDraftDurationMin * 60,
+      roundLevel: hostDraftRoundLevel,
+    });
+  } else if (target.closest("[data-host-bar-end]")) {
+    void classroomCtrl.controlRound("end");
+  } else if (target.closest("[data-host-bar-lobby]")) {
+    void classroomCtrl.controlRound("lobby");
+  } else if (target.closest("[data-host-bar-roster]")) {
+    classroomCtrl.openClassroomDialog("host");
+  }
+});
+
+// Pre-Round Waiting Lobby Listeners
+lobbyWaitOverlay?.addEventListener("click", (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  if (target.closest("[data-lobby-start-round]")) {
+    void classroomCtrl.controlRound("start", {
+      durationSec: hostDraftDurationMin * 60,
+      roundLevel: hostDraftRoundLevel,
+    });
+  } else if (target.closest("[data-lobby-toggle-warmup]")) {
+    lobbyWarmupOpen = !lobbyWarmupOpen;
+    loungeExpanded = true;
+    renderLobbyWaitOverlay();
+    renderSpectatorLoungeDock();
+  } else if (target.closest("[data-lobby-avatar]")) {
+    characterBuilder.open(engine.getLocalAppearance());
+  } else if (target.closest("[data-lobby-class]")) {
+    classroomCtrl.openClassroomDialog(classroomCtrl.isHostingRoom() ? "host" : "join");
+  }
+});
+
+// Early-Finisher Spectator Top Bar Listeners
+spectatorTopBar?.addEventListener("click", (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  const tab = target.closest("[data-spec-target]");
+  if (tab) {
+    const id = tab.getAttribute("data-spec-target");
+    if (id) {
+      engine.setSpectatorTarget(id);
+      renderSpectatorTopBar();
+      renderSpectatorLoungeDock();
+    }
+    return;
+  }
+  if (target.closest("[data-spec-own-results]") && lastResultsSummary) {
+    resultsViewMode = "own_mid_round";
+    setUiState("gameover");
+    renderResultsOverlay();
+    return;
+  }
+  if (target.closest("[data-spec-class]")) {
+    classroomCtrl.openClassroomDialog(classroomCtrl.isHostingRoom() ? "host" : "join");
+  }
+});
+
+// Collapsible Blitz Mini-Game Lounge Listeners
+spectatorLoungeDock?.addEventListener("click", (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  if (target.closest("[data-lounge-toggle]")) {
+    loungeExpanded = !loungeExpanded;
+    renderSpectatorLoungeDock();
+    return;
+  }
+  const optBtn = target.closest("[data-lounge-opt]");
+  if (optBtn) {
+    const val = optBtn.getAttribute("data-lounge-opt");
+    if (val !== null) void handleLoungeBlitzAnswer(val);
+    return;
+  }
+  const powerBtn = target.closest("[data-lounge-power]");
+  if (powerBtn) {
+    const kind = powerBtn.getAttribute("data-lounge-power");
+    if (kind) handleLoungePowerCast(kind);
+  }
 });
 
 const handleLangClick = (e) => {
@@ -1836,6 +2653,31 @@ mathCard?.addEventListener("click", (e) => {
 resultsCard?.addEventListener("click", (e) => {
   const target = e.target instanceof Element ? e.target : null;
   if (!target) return;
+
+  if (target.closest("[data-res-back-spec]")) {
+    setUiState("spectating");
+    return;
+  }
+  if (target.closest("[data-res-back-podium]")) {
+    renderRoundPodiumOverlay();
+    return;
+  }
+  if (target.closest("[data-podium-own-review]") && lastResultsSummary) {
+    resultsViewMode = "own_mid_round";
+    renderResultsOverlay();
+    return;
+  }
+  if (target.closest("[data-podium-host-start]")) {
+    void classroomCtrl.controlRound("start", {
+      durationSec: hostDraftDurationMin * 60,
+      roundLevel: hostDraftRoundLevel,
+    });
+    return;
+  }
+  if (target.closest("[data-podium-host-lobby]")) {
+    void classroomCtrl.controlRound("lobby");
+    return;
+  }
 
   const nextBtn = target.closest("[data-res-next]");
   if (nextBtn) {
@@ -2150,11 +2992,14 @@ async function boot() {
   const loadedStations = await classroomCtrl.init({ initialJoinCode });
   stations = Array.isArray(loadedStations) && loadedStations.length ? loadedStations : [];
   const prog = classroomCtrl.getProgressState();
-  selectedLevel = Math.min(stations.length || 6, Math.max(1, prog.unlockedLevel || 1));
+  selectedLevel = Math.min(stations.length || 7, Math.max(1, prog.unlockedLevel || 1));
   renderTitleLevelGrid();
   engine.loadLevel(selectedLevel);
 
-  if (autoStartParam) {
+  const roomRound = classroomCtrl.getRoomRoundState();
+  if (classroomCtrl.isInClassroom() && roomRound) {
+    applyClassroomRoundState(roomRound, Date.now(), classroomCtrl.getActiveRoom());
+  } else if (autoStartParam) {
     startCourseRun(selectedLevel);
   } else {
     setUiState("title");

@@ -360,6 +360,31 @@ export interface MultiplayerSocketAttachment extends MultiplayerPlayerState {
   lastSeenAt: number;
 }
 
+export type ClassroomRoundPhase = "lobby" | "countdown" | "running" | "ended";
+
+export type SpectatorPowerKind = "boost" | "shield" | "frost" | "boing";
+
+export interface ClassroomRoundFinisher {
+  studentId: string;
+  name: string;
+  color: string;
+  rank: number;
+  elapsedSec: number;
+  stars: number;
+  loungeBonus: number;
+  finishedAt: number;
+}
+
+export interface ClassroomRoundState {
+  phase: ClassroomRoundPhase;
+  roundNumber: number;
+  roundLevel: number;
+  durationSec: number;
+  countdownEndsAt: number | null;
+  roundEndsAt: number | null;
+  finishers: ClassroomRoundFinisher[];
+}
+
 export type MultiplayerClientMessage =
   | ({
       t: "hello";
@@ -391,6 +416,11 @@ export type MultiplayerClientMessage =
       dirX?: number;
       dirZ?: number;
       level?: number;
+    }
+  | {
+      t: "power_cast";
+      targetId: string;
+      powerKind: SpectatorPowerKind;
     };
 
 export type MultiplayerServerMessage =
@@ -400,6 +430,8 @@ export type MultiplayerServerMessage =
       onlineCount: number;
       slapEnabled: boolean;
       players: MultiplayerPlayerState[];
+      round?: ClassroomRoundState | null;
+      serverNow?: number;
     }
   | {
       type: "mp_join";
@@ -440,6 +472,20 @@ export type MultiplayerServerMessage =
       type: "mp_room_settings";
       roomCode: string;
       slapEnabled: boolean;
+    }
+  | {
+      type: "mp_round_state";
+      roomCode: string;
+      round: ClassroomRoundState;
+      serverNow: number;
+    }
+  | {
+      type: "mp_power_effect";
+      senderId: string;
+      senderName: string;
+      targetId: string;
+      targetName: string;
+      powerKind: SpectatorPowerKind;
     }
   | {
       type: "mp_leave";

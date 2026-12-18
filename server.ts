@@ -214,6 +214,7 @@ export async function startServer(customPort?: number) {
   let classroomHubRef: ClassroomHub | null = null;
   const mpHub = new MultiplayerHub({
     isSlapEnabled: (code) => (classroomHubRef ? classroomHubRef.isSlapEnabled(code) : true),
+    getRoomRoundState: (code) => (classroomHubRef ? classroomHubRef.getRoundState(code) : null),
   });
   const classroomHub = new ClassroomHub({
     onRoomEvent: (code, payload) => {
@@ -641,6 +642,8 @@ export async function startServer(customPort?: number) {
         }
         const created = classroomHub.createRoom(parsedBody.data.title, {
           slapEnabled: parsedBody.data.slapEnabled,
+          durationSec: parsedBody.data.durationSec,
+          roundLevel: parsedBody.data.roundLevel,
         });
         const cookieHeader = signClassroomSessionCookie(
           {
@@ -870,6 +873,135 @@ export async function startServer(customPort?: number) {
           }
           return jsonResponse(request, updateRes, 200);
         }
+
+        if (action === "round") {
+          if (request.method !== "POST") {
+            return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+          }
+          const csrfErr = verifyMutationSecurity(request);
+          if (csrfErr) {
+            return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+          }
+          const parsedBody = await readBoundedJsonBody(request, 8_192);
+          if (!parsedBody.ok) {
+            return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+          }
+          const cookieSess = verifyClassroomSessionCookie(request, env);
+          const cleanCode = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          const cookieHostTok =
+            cookieSess && cookieSess.code === cleanCode ? cookieSess.hostToken : undefined;
+          const hostToken =
+            extractBearerToken(request) ||
+            (typeof parsedBody.data.hostToken === "string" ? parsedBody.data.hostToken : "") ||
+            cookieHostTok ||
+            "";
+          const roundAction = sanitizePlainText(parsedBody.data.action, 24, true);
+          let roundRes:
+            | { ok: true; room: unknown }
+            | { ok: false; status: number; error: string };
+          if (roundAction === "start") {
+            roundRes = classroomHub.startRound(rawCode, hostToken, {
+              durationSec: parsedBody.data.durationSec,
+              roundLevel: parsedBody.data.roundLevel,
+            });
+          } else if (roundAction === "end") {
+            roundRes = classroomHub.endRound(rawCode, hostToken);
+          } else if (roundAction === "lobby") {
+            roundRes = classroomHub.resetToLobby(rawCode, hostToken);
+          } else if (roundAction === "config") {
+            roundRes = classroomHub.updateRoundConfig(rawCode, hostToken, {
+              durationSec: parsedBody.data.durationSec,
+              roundLevel: parsedBody.data.roundLevel,
+            });
+          } else {
+            return jsonResponse(request, { ok: false, error: "Unknown round action." }, 400);
+          }
+          if (!roundRes.ok) {
+            return jsonResponse(request, { ok: false, error: roundRes.error }, roundRes.status);
+          }
+          return jsonResponse(request, roundRes, 200);
+        }
+
+        if (action === "finish-round") {
+          if (request.method !== "POST") {
+            return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+          }
+          const csrfErr = verifyMutationSecurity(request);
+          if (csrfErr) {
+            return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+          }
+          const parsedBody = await readBoundedJsonBody(request, 8_192);
+          if (!parsedBody.ok) {
+            return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+          }
+          const cookieSess = verifyClassroomSessionCookie(request, env);
+          const cleanCode = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          const reqStudentId =
+            typeof parsedBody.data.studentId === "string"
+              ? parsedBody.data.studentId
+              : cookieSess?.code === cleanCode
+                ? cookieSess.studentId
+                : "";
+          const cookieTok =
+            cookieSess && cookieSess.code === cleanCode && cookieSess.studentId === reqStudentId
+              ? cookieSess.studentToken
+              : undefined;
+          const studentToken =
+            extractBearerToken(request) ||
+            (typeof parsedBody.data.studentToken === "string" ? parsedBody.data.studentToken : "") ||
+            cookieTok ||
+            "";
+          const finishRes = classroomHub.recordRoundFinish(rawCode, {
+            studentId: reqStudentId,
+            studentToken,
+            elapsedSec: parsedBody.data.elapsedSec,
+            stars: parsedBody.data.stars,
+          });
+          if (!finishRes.ok) {
+            return jsonResponse(request, { ok: false, error: finishRes.error }, finishRes.status);
+          }
+          return jsonResponse(request, finishRes, 200);
+        }
+
+        if (action === "lounge-bonus") {
+          if (request.method !== "POST") {
+            return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+          }
+          const csrfErr = verifyMutationSecurity(request);
+          if (csrfErr) {
+            return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+          }
+          const parsedBody = await readBoundedJsonBody(request, 4_096);
+          if (!parsedBody.ok) {
+            return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+          }
+          const cookieSess = verifyClassroomSessionCookie(request, env);
+          const cleanCode = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          const reqStudentId =
+            typeof parsedBody.data.studentId === "string"
+              ? parsedBody.data.studentId
+              : cookieSess?.code === cleanCode
+                ? cookieSess.studentId
+                : "";
+          const cookieTok =
+            cookieSess && cookieSess.code === cleanCode && cookieSess.studentId === reqStudentId
+              ? cookieSess.studentToken
+              : undefined;
+          const studentToken =
+            extractBearerToken(request) ||
+            (typeof parsedBody.data.studentToken === "string" ? parsedBody.data.studentToken : "") ||
+            cookieTok ||
+            "";
+          const bonusRes = classroomHub.addLoungeBonus(rawCode, {
+            studentId: reqStudentId,
+            studentToken,
+            points: parsedBody.data.points,
+          });
+          if (!bonusRes.ok) {
+            return jsonResponse(request, { ok: false, error: bonusRes.error }, bonusRes.status);
+          }
+          return jsonResponse(request, bonusRes, 200);
+        }
       }
 
       return jsonResponse(request, { ok: false, error: "Not found." }, 404);
@@ -963,6 +1095,7 @@ export async function startServer(customPort?: number) {
     mpHub,
     close: () =>
       new Promise<void>((resolve) => {
+        classroomHub.dispose();
         mpHub.dispose();
         httpServer.close(() => resolve());
       }),

@@ -92,6 +92,7 @@ export function createClassroomController({
   onShowToast,
   onPlayerSessionChanged,
   onRoomSettingsChanged,
+  onRoundStateChanged,
   onFocusStation,
   onOpenAvatarBuilder,
   onStudentFreshJoined,
@@ -122,6 +123,8 @@ export function createClassroomController({
   let classroomError = "";
   let hostTitleDraft = "";
   let hostSlapEnabledDraft = true;
+  let hostDurationMinDraft = 7;
+  let hostRoundLevelDraft = 1;
   let copiedLinkTimer = null;
   let copiedLinkActive = false;
   let roomRefreshTimer = null;
@@ -194,10 +197,18 @@ export function createClassroomController({
     writeJsonStorage(STORAGE_SOLO_PROGRESS_KEY, soloProgress);
   }
 
+  function isInClassroom() {
+    return Boolean(activeRoom?.code && (isJoinedPlayer() || isHostingRoom()));
+  }
+
+  function getRoomRoundState() {
+    return activeRoom?.round || null;
+  }
+
   function getRoomContext() {
     const activeLvl = Math.max(
       1,
-      Math.min(stations.length || 6, Math.trunc(Number(getActiveLevel?.()) || activeStudent?.unlockedLevel || 1)),
+      Math.min(stations.length || 7, Math.trunc(Number(getActiveLevel?.()) || activeStudent?.unlockedLevel || 1)),
     );
     if (isJoinedPlayer()) {
       return {
@@ -237,7 +248,7 @@ export function createClassroomController({
   function syncHud() {
     if (!hudEl) return;
     const prog = getProgressState();
-    const total = stations.length || 6;
+    const total = stations.length || 7;
     const completedCount = (prog.completedStationIds || []).length;
     const nextSt = getNextTargetStation();
 
@@ -316,7 +327,7 @@ export function createClassroomController({
                 0,
               );
               const doneCount = (st.completedStationIds || []).length;
-              const totalLevels = stations.length || 6;
+              const totalLevels = stations.length || 7;
               const isMe = activeStudent && st.id === activeStudent.id;
               return `
                 <tr class="${isMe ? "is-self" : ""}">
@@ -394,6 +405,63 @@ export function createClassroomController({
                 : `<span class="cl-setting-badge ${room.slapEnabled !== false ? "is-on" : ""}">${escapeHtml(room.slapEnabled !== false ? t("clOn") : t("clOff"))}</span>`
             }
           </div>
+
+          ${
+            hosting
+              ? (() => {
+                  const round = room.round || { phase: "lobby", roundLevel: 1, durationSec: 420 };
+                  const durMin = Math.max(2, Math.min(15, Math.round((round.durationSec || 420) / 60)));
+                  const curLvl = round.roundLevel || 1;
+                  const levelOpts = (stations.length ? stations : Array.from({ length: 7 }, (_, i) => ({ level: i + 1, title: `Level ${i + 1}`, isHardcore: i === 6 })))
+                    .map((s) => {
+                      const hc = s.isHardcore ? ` (${t("hardcoreBadge")})` : "";
+                      return `<option value="${s.level}" ${curLvl === s.level ? "selected" : ""}>${escapeHtml(`Lvl ${s.level} · ${s.title}${hc}`)}</option>`;
+                    })
+                    .join("");
+                  const phaseLabel =
+                    round.phase === "running"
+                      ? t("roundPhaseRunning")
+                      : round.phase === "countdown"
+                        ? t("roundPhaseCountdown")
+                        : round.phase === "ended"
+                          ? t("roundPhaseEnded")
+                          : t("roundPhaseLobby");
+                  return `
+                    <div class="cl-round-panel">
+                      <div class="cl-round-panel-head">
+                        <span class="cl-setting-title">${escapeHtml(t("roundControlsTitle"))}</span>
+                        <span class="cl-round-phase-tag is-${escapeHtml(round.phase || "lobby")}">${escapeHtml(phaseLabel)}</span>
+                      </div>
+                      <div class="cl-round-controls-grid">
+                        <label class="cl-round-field">
+                          <span>${escapeHtml(t("roundLevelLabel"))}</span>
+                          <select class="cl-select" data-cl-round-level>${levelOpts}</select>
+                        </label>
+                        <label class="cl-round-field">
+                          <span>${escapeHtml(t("roundDurationLabel"))}: <strong class="tabular-nums" data-cl-round-min-val>${escapeHtml(t("roundMinUnit", { min: durMin }))}</strong></span>
+                          <input type="range" class="cl-range" min="2" max="15" step="1" value="${durMin}" data-cl-round-duration />
+                        </label>
+                      </div>
+                      <div class="cl-round-actions">
+                        <button type="button" class="cl-btn cl-btn-primary" data-cl-round-start>
+                          ${escapeHtml(round.phase === "ended" ? t("roundRestartBtn") : t("roundStartBtn"))}
+                        </button>
+                        ${
+                          round.phase === "running" || round.phase === "countdown"
+                            ? `<button type="button" class="cl-btn cl-btn-secondary" data-cl-round-end>${escapeHtml(t("roundEndBtn"))}</button>`
+                            : ""
+                        }
+                        ${
+                          round.phase !== "lobby"
+                            ? `<button type="button" class="cl-btn cl-btn-ghost" data-cl-round-lobby>${escapeHtml(t("roundLobbyBtn"))}</button>`
+                            : ""
+                        }
+                      </div>
+                    </div>
+                  `;
+                })()
+              : ""
+          }
 
           <div class="cl-roster-head">
             <span>${escapeHtml(t("clStudentsCount", { count: students.length }))}</span>
@@ -541,6 +609,19 @@ export function createClassroomController({
               />
             </label>
 
+            <label class="cl-field">
+              <span>${escapeHtml(t("roundDurationLabel"))}: <strong class="tabular-nums" data-cl-host-min-val>${escapeHtml(t("roundMinUnit", { min: hostDurationMinDraft }))}</strong></span>
+              <input
+                type="range"
+                name="durationMin"
+                class="cl-range"
+                min="2"
+                max="15"
+                step="1"
+                value="${hostDurationMinDraft}"
+              />
+            </label>
+
             <label class="cl-toggle-row">
               <input
                 type="checkbox"
@@ -568,7 +649,7 @@ export function createClassroomController({
     if (!station) return;
 
     const prog = getProgressState();
-    const isLocked = station.level > (prog.unlockedLevel || 1);
+    const isLocked = !station.isHardcore && station.level > (prog.unlockedLevel || 1);
     const totalTasks = station.tasks?.length || 0;
 
     if (isLocked) {
@@ -822,6 +903,13 @@ export function createClassroomController({
       }
       persistUiDraft();
       syncHud();
+      if (data.room.round) {
+        onRoundStateChanged?.({
+          round: data.room.round,
+          serverNow: data.room.serverNow || Date.now(),
+          room: data.room,
+        });
+      }
       if (classroomDialogEl?.open) {
         renderClassroomDialog();
       }
@@ -887,7 +975,7 @@ export function createClassroomController({
     }
   }
 
-  async function createClassAsHost(title, slapEnabled = true) {
+  async function createClassAsHost(title, slapEnabled = true, durationMin = hostDurationMinDraft) {
     classroomError = "";
     try {
       const res = await fetch("/api/classroom/create", {
@@ -897,7 +985,12 @@ export function createClassroomController({
           "content-type": "application/json",
           "x-meadow-client": "1",
         }),
-        body: JSON.stringify({ title, slapEnabled: Boolean(slapEnabled) }),
+        body: JSON.stringify({
+          title,
+          slapEnabled: Boolean(slapEnabled),
+          durationSec: Math.max(120, Math.min(900, Math.round((Number(durationMin) || 7) * 60))),
+          roundLevel: hostRoundLevelDraft,
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data?.ok) {
@@ -919,6 +1012,13 @@ export function createClassroomController({
       persistUiDraft();
       emitSessionChange(true);
       onRoomSettingsChanged?.({ slapEnabled: data.room.slapEnabled !== false, room: data.room });
+      if (data.room.round) {
+        onRoundStateChanged?.({
+          round: data.room.round,
+          serverNow: data.room.serverNow || Date.now(),
+          room: data.room,
+        });
+      }
       if (classroomDialogEl?.open) renderClassroomDialog();
       return { ok: true, room: data.room };
     } catch {
@@ -960,6 +1060,123 @@ export function createClassroomController({
       return data.room;
     } catch {
       return null;
+    }
+  }
+
+  async function controlRound(action, opts = {}) {
+    if (!isHostingRoom() || !activeRoom?.code) return { ok: false };
+    try {
+      const headers = buildHeaders({
+        "content-type": "application/json",
+        "x-meadow-client": "1",
+      });
+      if (hostToken) {
+        headers.Authorization = `Bearer ${hostToken}`;
+      }
+      const res = await fetch(`/api/classroom/${encodeURIComponent(activeRoom.code)}/round`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify({
+          action,
+          ...(opts.durationSec !== undefined ? { durationSec: opts.durationSec } : {}),
+          ...(opts.roundLevel !== undefined ? { roundLevel: opts.roundLevel } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !data.room) {
+        onShowToast?.(data?.error || t("clSettingsFailed"));
+        return { ok: false, error: data?.error };
+      }
+      activeRoom = data.room;
+      persistUiDraft();
+      if (data.room.round) {
+        onRoundStateChanged?.({
+          round: data.room.round,
+          serverNow: data.room.serverNow || Date.now(),
+          room: data.room,
+        });
+      }
+      if (classroomDialogEl?.open) renderClassroomDialog();
+      return { ok: true, room: data.room };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  async function recordRoundFinish({ elapsedSec, stars } = {}) {
+    if (!isJoinedPlayer() || !activeRoom?.code || !activeStudent?.id) return { ok: false };
+    try {
+      const headers = buildHeaders({
+        "content-type": "application/json",
+        "x-meadow-client": "1",
+      });
+      if (studentToken) {
+        headers.Authorization = `Bearer ${studentToken}`;
+      }
+      const res = await fetch(`/api/classroom/${encodeURIComponent(activeRoom.code)}/finish-round`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify({
+          studentId: activeStudent.id,
+          elapsedSec,
+          stars,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) return { ok: false, error: data?.error };
+      if (data.room) {
+        activeRoom = data.room;
+        if (data.room.round) {
+          onRoundStateChanged?.({
+            round: data.room.round,
+            serverNow: data.room.serverNow || Date.now(),
+            room: data.room,
+          });
+        }
+      }
+      return { ok: true, finisher: data.finisher, room: data.room };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  async function addLoungeBonus(points = 15) {
+    if (!isJoinedPlayer() || !activeRoom?.code || !activeStudent?.id) return { ok: false };
+    try {
+      const headers = buildHeaders({
+        "content-type": "application/json",
+        "x-meadow-client": "1",
+      });
+      if (studentToken) {
+        headers.Authorization = `Bearer ${studentToken}`;
+      }
+      const res = await fetch(`/api/classroom/${encodeURIComponent(activeRoom.code)}/lounge-bonus`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify({
+          studentId: activeStudent.id,
+          points,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data?.ok) return { ok: false };
+      if (data.student) activeStudent = data.student;
+      if (data.room) {
+        activeRoom = data.room;
+        if (data.room.round) {
+          onRoundStateChanged?.({
+            round: data.room.round,
+            serverNow: data.room.serverNow || Date.now(),
+            room: data.room,
+          });
+        }
+      }
+      return { ok: true, student: data.student, room: data.room };
+    } catch {
+      return { ok: false };
     }
   }
 
@@ -1150,6 +1367,25 @@ export function createClassroomController({
     onRoomSettingsChanged?.({ slapEnabled: msg.slapEnabled, room: activeRoom });
   }
 
+  function handleRoundStateMessage(msg) {
+    if (!msg || !msg.round) return;
+    if (activeRoom && (!msg.roomCode || activeRoom.code === msg.roomCode)) {
+      activeRoom = {
+        ...activeRoom,
+        ...(msg.room && typeof msg.room === "object" ? msg.room : {}),
+        round: msg.round,
+      };
+      if (classroomDialogEl?.open) {
+        renderClassroomDialog();
+      }
+    }
+    onRoundStateChanged?.({
+      round: msg.round,
+      serverNow: msg.serverNow || Date.now(),
+      room: activeRoom,
+    });
+  }
+
   async function leaveClassroomSession() {
     activeRole = null;
     hasHostCapability = false;
@@ -1306,6 +1542,24 @@ export function createClassroomController({
       void toggleHostSlapSetting();
       return;
     }
+    if (target.closest("[data-cl-round-start]")) {
+      const lvlEl = classroomDialogEl.querySelector("[data-cl-round-level]");
+      const durEl = classroomDialogEl.querySelector("[data-cl-round-duration]");
+      const roundLevel = lvlEl instanceof HTMLSelectElement ? Number(lvlEl.value) : undefined;
+      const durationSec = durEl instanceof HTMLInputElement ? Number(durEl.value) * 60 : undefined;
+      void controlRound("start", { roundLevel, durationSec }).then((r) => {
+        if (r?.ok) classroomDialogEl.close();
+      });
+      return;
+    }
+    if (target.closest("[data-cl-round-end]")) {
+      void controlRound("end");
+      return;
+    }
+    if (target.closest("[data-cl-round-lobby]")) {
+      void controlRound("lobby");
+      return;
+    }
     if (target.closest("[data-cl-refresh]")) {
       void refreshRoomFromServer();
       return;
@@ -1349,6 +1603,14 @@ export function createClassroomController({
       hostTitleDraft = el.value;
     } else if (el.name === "slapEnabled") {
       hostSlapEnabledDraft = el.checked;
+    } else if (el.name === "durationMin") {
+      hostDurationMinDraft = Math.max(2, Math.min(15, Number(el.value) || 7));
+      const lbl = classroomDialogEl.querySelector("[data-cl-host-min-val]");
+      if (lbl) lbl.textContent = t("roundMinUnit", { min: hostDurationMinDraft });
+    } else if (el.hasAttribute("data-cl-round-duration")) {
+      const mins = Math.max(2, Math.min(15, Number(el.value) || 7));
+      const lbl = classroomDialogEl.querySelector("[data-cl-round-min-val]");
+      if (lbl) lbl.textContent = t("roundMinUnit", { min: mins });
     }
   });
 
@@ -1356,6 +1618,12 @@ export function createClassroomController({
     const el = e.target;
     if (el instanceof HTMLInputElement && el.name === "slapEnabled") {
       hostSlapEnabledDraft = el.checked;
+    } else if (el instanceof HTMLInputElement && el.hasAttribute("data-cl-round-duration")) {
+      const mins = Math.max(2, Math.min(15, Number(el.value) || 7));
+      void controlRound("config", { durationSec: mins * 60 });
+    } else if (el instanceof HTMLSelectElement && el.hasAttribute("data-cl-round-level")) {
+      const lvl = Number(el.value) || 1;
+      void controlRound("config", { roundLevel: lvl });
     }
   });
 
@@ -1388,7 +1656,8 @@ export function createClassroomController({
       const fd = new FormData(form);
       const slapCheck = form.querySelector('input[name="slapEnabled"]');
       const allowSlap = slapCheck instanceof HTMLInputElement ? slapCheck.checked : true;
-      await createClassAsHost(fd.get("title"), allowSlap);
+      const durMin = Number(fd.get("durationMin")) || hostDurationMinDraft;
+      await createClassAsHost(fd.get("title"), allowSlap, durMin);
     }
   });
 
@@ -1577,7 +1846,7 @@ export function createClassroomController({
           }
           const prevStars = soloProgress.stationStars[station.id] || 0;
           if (ev.stars > prevStars) soloProgress.stationStars[station.id] = ev.stars;
-          if (station.level >= soloProgress.unlockedLevel && soloProgress.unlockedLevel < stations.length + 1) {
+          if (!station.isHardcore && station.level >= soloProgress.unlockedLevel && soloProgress.unlockedLevel < stations.length + 1) {
             soloProgress.unlockedLevel = Math.min(stations.length + 1, station.level + 1);
             unlockedNextLevel = true;
           }
@@ -1652,14 +1921,22 @@ export function createClassroomController({
     openStationChallenge,
     checkSingleTask,
     submitCourseCompletion,
+    controlRound,
+    recordRoundFinish,
+    addLoungeBonus,
     getRoomContext,
+    getRoomRoundState,
+    getActiveRoom: () => activeRoom,
+    getActiveStudent: () => activeStudent,
     getStations: () => stations,
     getProgressState,
     getSlapEnabled: () => (activeRoom ? activeRoom.slapEnabled !== false : true),
     isJoinedPlayer,
     isHostingRoom,
+    isInClassroom,
     handleRoomProgressMessage,
     handleRoomSettingsMessage,
+    handleRoundStateMessage,
     syncStudentProfile,
     setStudentNameLocally(newName) {
       if (activeStudent) {

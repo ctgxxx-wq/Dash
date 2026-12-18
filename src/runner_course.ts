@@ -36,7 +36,8 @@ export type CoursePlatformKind =
   | "conveyor"
   | "seesaw"
   | "hex"
-  | "bridge_segment";
+  | "bridge_segment"
+  | "balance_beam";
 
 export interface CoursePlatform {
   id: string;
@@ -80,7 +81,15 @@ export interface CoursePlatform {
 
 export interface CourseObstacle {
   id: string;
-  kind: "spinner" | "pendulum" | "bumper" | "boost" | "jumppad" | "piston";
+  kind:
+    | "spinner"
+    | "pendulum"
+    | "bumper"
+    | "boost"
+    | "jumppad"
+    | "piston"
+    | "spike_trap"
+    | "laser_trap";
   x: number;
   y: number;
   z: number;
@@ -99,7 +108,7 @@ export interface CourseObstacle {
   // Bumper props
   radius?: number;
   bounceForce?: number;
-  // Boost / Jump Pad / Piston props
+  // Boost / Jump Pad / Piston / Spike props
   width?: number;
   length?: number;
   height?: number;
@@ -110,6 +119,17 @@ export interface CourseObstacle {
   restOffset?: number;
   strokeDist?: number;
   knockForce?: number;
+  // Spike floor trap props
+  cyclePeriod?: number;
+  activeDuration?: number;
+  telegraphDuration?: number;
+  spikeHeight?: number;
+  // Laser beam trap props
+  laserMode?: "pulse" | "sweep";
+  laserSpan?: number;
+  laserHeight?: number;
+  sweepAmp?: number;
+  sweepSpeed?: number;
 }
 
 export interface CourseEnemy {
@@ -271,6 +291,8 @@ export interface RunnerCourse {
   placeName: string;
   topicDe: string;
   topicEn: string;
+  isHardcore: boolean;
+  tntCountdownSec: number;
   theme: CourseTheme;
   spawn: { x: number; y: number; z: number; yaw: number };
   finish: { x: number; y: number; z: number; yaw: number; width: number };
@@ -289,6 +311,130 @@ export interface RunnerCourse {
   vocabOrbs: CourseVocabOrb[];
   voidY: number;
 }
+
+export interface LevelDifficultyProfile {
+  level: number;
+  trackWidth: number;
+  beamWidth: number;
+  chokeWidth: number;
+  gapScale: number;
+  speedScale: number;
+  tntCountdownSec: number;
+  crumbleDelay: number;
+  enemySpeedMul: number;
+  extraEnemies: number;
+  spikesEnabled: boolean;
+  lasersEnabled: boolean;
+  isHardcore: boolean;
+}
+
+export const LEVEL_DIFFICULTY_PROFILES: Record<number, LevelDifficultyProfile> = {
+  1: {
+    level: 1,
+    trackWidth: 22.0,
+    beamWidth: 5.2,
+    chokeWidth: 9.2,
+    gapScale: 0.94,
+    speedScale: 0.84,
+    tntCountdownSec: 10,
+    crumbleDelay: 1.05,
+    enemySpeedMul: 0.9,
+    extraEnemies: 0,
+    spikesEnabled: false,
+    lasersEnabled: false,
+    isHardcore: false,
+  },
+  2: {
+    level: 2,
+    trackWidth: 21.4,
+    beamWidth: 4.5,
+    chokeWidth: 8.6,
+    gapScale: 1.0,
+    speedScale: 0.94,
+    tntCountdownSec: 9.5,
+    crumbleDelay: 0.98,
+    enemySpeedMul: 0.98,
+    extraEnemies: 1,
+    spikesEnabled: true,
+    lasersEnabled: false,
+    isHardcore: false,
+  },
+  3: {
+    level: 3,
+    trackWidth: 21.0,
+    beamWidth: 3.9,
+    chokeWidth: 8.0,
+    gapScale: 1.06,
+    speedScale: 1.04,
+    tntCountdownSec: 8.8,
+    crumbleDelay: 0.92,
+    enemySpeedMul: 1.06,
+    extraEnemies: 1,
+    spikesEnabled: true,
+    lasersEnabled: true,
+    isHardcore: false,
+  },
+  4: {
+    level: 4,
+    trackWidth: 20.6,
+    beamWidth: 3.3,
+    chokeWidth: 7.4,
+    gapScale: 1.12,
+    speedScale: 1.14,
+    tntCountdownSec: 8.2,
+    crumbleDelay: 0.85,
+    enemySpeedMul: 1.15,
+    extraEnemies: 2,
+    spikesEnabled: true,
+    lasersEnabled: true,
+    isHardcore: false,
+  },
+  5: {
+    level: 5,
+    trackWidth: 20.4,
+    beamWidth: 2.75,
+    chokeWidth: 6.8,
+    gapScale: 1.18,
+    speedScale: 1.24,
+    tntCountdownSec: 7.5,
+    crumbleDelay: 0.78,
+    enemySpeedMul: 1.24,
+    extraEnemies: 2,
+    spikesEnabled: true,
+    lasersEnabled: true,
+    isHardcore: false,
+  },
+  6: {
+    level: 6,
+    trackWidth: 20.2,
+    beamWidth: 2.25,
+    chokeWidth: 6.2,
+    gapScale: 1.25,
+    speedScale: 1.34,
+    tntCountdownSec: 7.0,
+    crumbleDelay: 0.72,
+    enemySpeedMul: 1.34,
+    extraEnemies: 3,
+    spikesEnabled: true,
+    lasersEnabled: true,
+    isHardcore: false,
+  },
+  7: {
+    level: 7,
+    trackWidth: 20.0,
+    beamWidth: 1.75,
+    chokeWidth: 5.4,
+    gapScale: 1.34,
+    speedScale: 1.48,
+    tntCountdownSec: 6.0,
+    crumbleDelay: 0.62,
+    enemySpeedMul: 1.48,
+    extraEnemies: 4,
+    spikesEnabled: true,
+    lasersEnabled: true,
+    isHardcore: true,
+  },
+};
 
 export const COURSE_THEMES: Record<number, CourseTheme> = {
   1: {
@@ -363,6 +509,18 @@ export const COURSE_THEMES: Record<number, CourseTheme> = {
     hazardColor: "#ff5a1f",
     accentColor: "#f4c44e",
   },
+  7: {
+    id: "obsidian_caldera",
+    skyTop: "#2b1629",
+    skyHorizon: "#d97742",
+    fogColor: "#c86d46",
+    waterColor: "#9a2c1f",
+    trackMain: "#373c48",
+    trackTrim: "#f97316",
+    trackAlt: "#574352",
+    hazardColor: "#ef4444",
+    accentColor: "#facc15",
+  },
 };
 
 const CHOICE_WALL_COLORS = ["#2563eb", "#db2777", "#d97706", "#7c3aed"];
@@ -401,6 +559,7 @@ function worldToLocalXZ(
 class CourseBuilder {
   public readonly lvl: number;
   public readonly station: GrammarStationSpec;
+  public readonly profile: LevelDifficultyProfile;
   public readonly speedScale: number;
   public readonly platforms: CoursePlatform[] = [];
   public readonly walls: CourseWall[] = [];
@@ -425,7 +584,8 @@ class CourseBuilder {
   constructor(level: number) {
     this.station = getStationForLevel(level);
     this.lvl = this.station.level;
-    this.speedScale = 0.86 + (this.lvl - 1) * 0.08;
+    this.profile = LEVEL_DIFFICULTY_PROFILES[this.lvl] || LEVEL_DIFFICULTY_PROFILES[1];
+    this.speedScale = this.profile.speedScale;
     this.waypoints.push({ x: 0, y: 0, z: 0, yaw: 0, cumDist: 0 });
   }
 
@@ -608,6 +768,120 @@ class CourseBuilder {
     return plat;
   }
 
+  /** Precision narrow balance beam whose width shrinks steadily from Level 1 to Level 7 Hardcore. */
+  public addBalanceBeam(
+    length = 16.0,
+    beamWidth?: number,
+    opts?: { gapBefore?: number; riseBefore?: number; laser?: boolean; lateralOffset?: number },
+  ): CoursePlatform {
+    if (opts?.gapBefore || opts?.riseBefore) {
+      this.advance(opts.gapBefore || 0, opts.riseBefore || 0);
+    }
+    const w = Math.max(1.65, beamWidth ?? this.profile.beamWidth);
+    const { fx, fz, rx, rz } = forwardVec(this.yaw);
+    const lat = opts?.lateralOffset ?? 0;
+    const cx = this.x + fx * (length * 0.5) + rx * lat;
+    const cz = this.z + fz * (length * 0.5) + rz * lat;
+    const plat: CoursePlatform = {
+      id: this.uid("beam"),
+      kind: "balance_beam",
+      x: cx,
+      y: this.y,
+      z: cz,
+      width: w,
+      length,
+      thickness: 1.15,
+      yaw: this.yaw,
+      colorOverride: this.profile.isHardcore ? "#b45309" : "#d99b4e",
+    };
+    this.platforms.push(plat);
+    this.addStarRowOnSegment(cx, this.y, cz, this.yaw, -length * 0.35, length * 0.35, 3, 0);
+    if (opts?.laser && this.profile.lasersEnabled) {
+      this.addLaserTrapAt(cx, this.y, cz, this.yaw, {
+        laserMode: this.lvl >= 5 ? "sweep" : "pulse",
+        laserSpan: Math.max(4.6, w + 2.6),
+        laserHeight: 0.72,
+        sweepAmp: Math.min(4.2, length * 0.28),
+        phase: 0.6,
+      });
+    }
+    this.advance(length, 0);
+    return plat;
+  }
+
+  /** Telegraphed retractable floor spike pad: idle -> amber warning -> extended sharp spikes. */
+  public addSpikeTrapAt(
+    cx: number,
+    y: number,
+    cz: number,
+    yaw: number,
+    opts?: {
+      width?: number;
+      length?: number;
+      cyclePeriod?: number;
+      activeDuration?: number;
+      telegraphDuration?: number;
+      phase?: number;
+    },
+  ): void {
+    const period = Math.max(2.1, (opts?.cyclePeriod ?? 3.4) / Math.sqrt(this.speedScale));
+    this.obstacles.push({
+      id: this.uid("spike"),
+      kind: "spike_trap",
+      x: cx,
+      y,
+      z: cz,
+      yaw,
+      width: opts?.width ?? 6.4,
+      length: opts?.length ?? 4.6,
+      cyclePeriod: period,
+      activeDuration: opts?.activeDuration ?? Math.min(period * 0.38, 1.05),
+      telegraphDuration: opts?.telegraphDuration ?? 0.68,
+      spikeHeight: 1.05,
+      phase: opts?.phase ?? 0,
+      knockForce: 21.5 + (this.lvl - 1) * 0.8,
+    });
+  }
+
+  /** Pulsing or sweeping crimson laser emitter gate spanning the lane; jump over or time the off window. */
+  public addLaserTrapAt(
+    cx: number,
+    y: number,
+    cz: number,
+    yaw: number,
+    opts?: {
+      laserMode?: "pulse" | "sweep";
+      laserSpan?: number;
+      laserHeight?: number;
+      cyclePeriod?: number;
+      activeDuration?: number;
+      sweepAmp?: number;
+      sweepSpeed?: number;
+      phase?: number;
+    },
+  ): void {
+    const mode = opts?.laserMode ?? (this.lvl >= 5 ? "sweep" : "pulse");
+    const period = Math.max(2.0, (opts?.cyclePeriod ?? 3.2) / Math.sqrt(this.speedScale));
+    this.obstacles.push({
+      id: this.uid("laser"),
+      kind: "laser_trap",
+      x: cx,
+      y,
+      z: cz,
+      yaw,
+      laserMode: mode,
+      laserSpan: opts?.laserSpan ?? Math.max(8.5, this.profile.trackWidth * 0.88),
+      laserHeight: opts?.laserHeight ?? 0.78,
+      cyclePeriod: period,
+      activeDuration: opts?.activeDuration ?? Math.min(period * 0.56, 1.6),
+      telegraphDuration: 0.45,
+      sweepAmp: opts?.sweepAmp ?? 4.8,
+      sweepSpeed: (opts?.sweepSpeed ?? 1.25) * this.speedScale,
+      phase: opts?.phase ?? 0,
+      knockForce: 22.5 + (this.lvl - 1) * 0.9,
+    });
+  }
+
   /**
    * Dead-Cells / Celeste-style Multi-Tier 2D Side-View Vertical Climbing Citadel!
    * Transitions camera laterally so 20 classmates climb a wide switchback tower featuring
@@ -778,17 +1052,18 @@ class CourseBuilder {
     });
 
     // Fast Pro Route: Twin Wall-Jump Chimney (F = -8.8 and F = -1.2)
-    // Right wall ends lower (yStage4 - 0.8) so kicking off Left Wall clears directly onto Stage 4 (F >= 0)!
+    // Bottom starts at yMid + 2.35 so the 1.55m runner clears cleanly underneath onto the mid-climb checkpoint,
+    // while walls remain thick, fully solid on all sides/tops/undersides with zero phase-through!
     const wLeft = atF(-8.8);
     this.walls.push({
       id: this.uid("clwL"),
       x: wLeft.x,
-      y: yMid + 1.4,
+      y: yMid + 2.35,
       z: wLeft.z,
       yaw: this.yaw,
       width: ledgeWidth,
-      length: 1.35,
-      height: 7.4,
+      length: 1.65,
+      height: 6.65,
       wallJump: true,
       colorOverride: "#334155",
     });
@@ -796,15 +1071,31 @@ class CourseBuilder {
     this.walls.push({
       id: this.uid("clwR"),
       x: wRight.x,
-      y: yMid + 1.4,
+      y: yMid + 2.2,
       z: wRight.z,
       yaw: this.yaw,
       width: ledgeWidth,
-      length: 1.35,
-      height: 5.4,
+      length: 1.65,
+      height: 5.0,
       wallJump: true,
       colorOverride: "#334155",
     });
+
+    // Solid outer left boundary tower wall so runners cannot clip off the left edge of the 2D tower
+    const wBackLeft = atF(-27.2);
+    this.walls.push({
+      id: this.uid("clwBack"),
+      x: wBackLeft.x,
+      y: baseY,
+      z: wBackLeft.z,
+      yaw: this.yaw,
+      width: ledgeWidth,
+      length: 1.8,
+      height: riseTotal + 2.5,
+      wallJump: false,
+      colorOverride: "#1e293b",
+    });
+
     const wMid = atF(-5.0);
     this.addStarAt(wMid.x, yMid + 3.1, wMid.z);
     this.addStarAt(wMid.x, yMid + 5.3, wMid.z);
@@ -829,9 +1120,27 @@ class CourseBuilder {
     this.addEnemyAt("roller_golem", pIce.x, yStage4, pIce.z, this.yaw, {
       patrolAxis: "forward",
       patrolSpan: 5.2,
-      speed: 1.35,
+      speed: 1.35 * this.profile.enemySpeedMul,
     });
     this.addTntCrateAt(icePlat, { lateral: -3.2, forward: -5.4 });
+    if (this.profile.lasersEnabled) {
+      const lPos = atF(14.5);
+      this.addLaserTrapAt(lPos.x, yStage4, lPos.z, this.yaw, {
+        laserMode: "pulse",
+        laserSpan: ledgeWidth - 1.2,
+        laserHeight: 0.78,
+        cyclePeriod: 3.1,
+        activeDuration: 1.35,
+      });
+    }
+    if (this.profile.spikesEnabled && this.lvl >= 4) {
+      const spPos = atF(6.0);
+      this.addSpikeTrapAt(spPos.x, yStage4, spPos.z, this.yaw, {
+        width: ledgeWidth - 2.4,
+        length: 3.6,
+        phase: 0.9,
+      });
+    }
 
     // Optional elevated Bonus Alcove above ice deck
     const pAlcove = atF(11.5);
@@ -881,8 +1190,8 @@ class CourseBuilder {
     });
     this.addStarRowOnSegment(pSummit.x, ySummit, pSummit.z, this.yaw, -4.0, 4.0, 3, 0);
 
-    // ClimbZone bounding all switchback segments from F = -26.0 .. +37.5
-    const minF = -26.0;
+    // ClimbZone bounding all switchback segments from F = -26.5 .. +37.5
+    const minF = -26.5;
     const maxF = 37.5;
     const zoneCenter = atF((minF + maxF) * 0.5);
     this.climbZones.push({
@@ -1397,7 +1706,7 @@ class CourseBuilder {
       yaw,
       size: 1.75,
       height: 1.45,
-      countdownSec: opts?.countdownSec ?? 10,
+      countdownSec: opts?.countdownSec ?? this.profile.tntCountdownSec,
       platformId: plat.id,
     });
   }
@@ -1681,6 +1990,8 @@ class CourseBuilder {
       placeName: this.station.placeName,
       topicDe: this.station.topicDe,
       topicEn: this.station.topicEn,
+      isHardcore: this.profile.isHardcore,
+      tntCountdownSec: this.profile.tntCountdownSec,
       theme,
       spawn: { x: 0, y: 0, z: 0, yaw: 0 },
       finish,
@@ -1704,6 +2015,7 @@ class CourseBuilder {
 
 export function buildRunnerCourse(level: number): RunnerCourse {
   const b = new CourseBuilder(level);
+  const p = b.profile;
   const theme = COURSE_THEMES[b.lvl] || COURSE_THEMES[1];
   const HALF_PI = Math.PI / 2;
 
@@ -1717,7 +2029,7 @@ export function buildRunnerCourse(level: number): RunnerCourse {
     "roller_golem",
   ];
 
-  // Shared helper to craft 3x longer ~52-66m sections between every gate with wide 20-player roads!
+  // Shared helper to craft escalating 3x longer ~54-68m sections between every gate!
   const addMegaGauntlet = (
     gateSlot: number,
     variant: number,
@@ -1726,65 +2038,154 @@ export function buildRunnerCourse(level: number): RunnerCourse {
     const enemyA = monsterCycle[(b.lvl + gateSlot) % monsterCycle.length];
     const enemyB = monsterCycle[(b.lvl + gateSlot + 1) % monsterCycle.length];
     const enemyC = monsterCycle[(b.lvl + gateSlot + 2) % monsterCycle.length];
+    const wMain = p.trackWidth;
+    const gapBase = Math.round(1.4 * p.gapScale * 100) / 100;
+    const eSpd = p.enemySpeedMul;
 
     if (opts?.climbTower) {
-      const pre = b.addStraight(18, 22.0);
+      const pre = b.addStraight(18, wMain);
       b.addSpinnerAt(pre.x, pre.y, pre.z, 6.2, 1.4, 0.2);
-      b.addEnemyAt(enemyA, pre.x, pre.y, pre.z, b.yaw, { patrolSpan: 6.0, speed: 1.5 });
-      const summit = b.addVerticalClimbTower(24.5);
-      b.addEnemyAt(enemyB, summit.x, summit.y, summit.z, b.yaw, { patrolAxis: "lateral", patrolSpan: 5.5, speed: 1.4 });
+      b.addEnemyAt(enemyA, pre.x, pre.y, pre.z, b.yaw, { patrolSpan: 6.0, speed: 1.45 * eSpd });
+      if (p.spikesEnabled) {
+        b.addSpikeTrapAt(pre.x, pre.y, pre.z, b.yaw, { width: 7.2, length: 4.0, phase: 0.4 });
+      }
+      const summit = b.addVerticalClimbTower(p.isHardcore ? 26.0 : 24.5);
+      b.addEnemyAt(enemyB, summit.x, summit.y, summit.z, b.yaw, {
+        patrolAxis: "lateral",
+        patrolSpan: 5.5,
+        speed: 1.4 * eSpd,
+      });
       if (opts.orb) b.addVocabOrbAt(opts.orb, summit, { lateral: -5.5, forward: 2.0 });
       return;
     }
 
     if (variant === 0) {
-      const sA = b.addStraight(22, 22.0);
+      const sA = b.addStraight(22, wMain);
       b.addSpinnerAt(sA.x, sA.y, sA.z, 6.4, 1.35, 0.2);
-      b.addEnemyAt(enemyA, sA.x, sA.y, sA.z, b.yaw, { patrolSpan: 6.2, speed: 1.45 });
-      if (opts?.includeTnt) b.addTntCrateAt(sA, { lateral: -6.2, forward: -4.5 });
-      const ch = b.addChokeBridge(18, 9.2, { gapBefore: 1.4, bumpers: true });
-      const sB = b.addIceLane(20, 21.5, 1.4);
+      b.addEnemyAt(enemyA, sA.x, sA.y, sA.z, b.yaw, { patrolSpan: 6.2, speed: 1.45 * eSpd });
+      if (p.spikesEnabled) {
+        const { fx, fz } = forwardVec(b.yaw);
+        b.addSpikeTrapAt(sA.x + fx * 5.2, sA.y, sA.z + fz * 5.2, b.yaw, { width: 7.6, length: 4.2, phase: 0.2 });
+      }
+      if (opts?.includeTnt) b.addTntCrateAt(sA, { lateral: -6.0, forward: -4.5 });
+
+      // Escalating narrow balance beam (gentle 5.2m beam on Level 1 narrowing to 1.75m on Level 7)
+      const bridge = b.addBalanceBeam(16 + Math.min(4, Math.max(0, b.lvl - 2)), p.beamWidth, {
+        gapBefore: gapBase,
+        laser: b.lvl >= 4,
+      });
+
+      const sB = b.addIceLane(20, wMain, gapBase);
       b.addPendulumAt(sB.x, sB.y, sB.z, b.yaw, 0.4, 1.45);
-      b.addEnemyAt(enemyB, sB.x, sB.y, sB.z, b.yaw, { patrolSpan: 6.0, speed: 1.4 });
-      if (opts?.orb) b.addVocabOrbAt(opts.orb, ch, { lateral: 0, forward: 3.5 });
+      b.addEnemyAt(enemyB, sB.x, sB.y, sB.z, b.yaw, { patrolSpan: 6.0, speed: 1.4 * eSpd });
+      if (p.lasersEnabled) {
+        const { fx, fz } = forwardVec(b.yaw);
+        b.addLaserTrapAt(sB.x + fx * 4.5, sB.y, sB.z + fz * 4.5, b.yaw, {
+          laserMode: b.lvl >= 5 ? "sweep" : "pulse",
+          phase: 0.7,
+        });
+      }
+      if (opts?.orb) b.addVocabOrbAt(opts.orb, bridge, { lateral: 0, forward: 2.5 });
     } else if (variant === 1) {
-      const rA = b.addRamp(15, 1.8, 21.5);
+      const rA = b.addRamp(15, 1.8 + (b.lvl >= 5 ? 0.4 : 0), wMain);
       b.addBoostAt(rA.x, (rA.yStart! + rA.yEnd!) * 0.5, rA.z, rA.yaw!);
-      const conv = b.addConveyorLane(20, 21.5, b.lvl % 2 === 0 ? 4.4 : -3.8, 1.2);
-      b.addPistonGauntlet(conv, 2);
-      b.addEnemyAt(enemyA, conv.x, conv.y, conv.z, b.yaw, { patrolSpan: 5.5, speed: 1.4 });
-      if (opts?.includeTnt) b.addTntCrateAt(conv, { lateral: 6.0, forward: -4.2 });
-      const sC = b.addStraight(18, 22.0, { gapBefore: 1.4 });
-      b.addBumperPairAt(sC.x, sC.y, sC.z, b.yaw, 5.2, 2.5, 20.0);
-      b.addEnemyAt(enemyB, sC.x, sC.y, sC.z, b.yaw, { patrolSpan: 6.0, speed: 1.4 });
-      if (opts?.orb) b.addVocabOrbAt(opts.orb, sC, { lateral: -5.8, forward: 3.0 });
+      const convSpeed = (b.lvl % 2 === 0 ? 4.4 : -3.8) * (1 + (b.lvl - 1) * 0.08);
+      const conv = b.addConveyorLane(20, wMain, convSpeed, 1.2 * p.gapScale);
+      b.addPistonGauntlet(conv, b.lvl >= 5 ? 3 : 2);
+      b.addEnemyAt(enemyA, conv.x, conv.y, conv.z, b.yaw, { patrolSpan: 5.5, speed: 1.4 * eSpd });
+      if (opts?.includeTnt) b.addTntCrateAt(conv, { lateral: 5.8, forward: -4.2 });
+      const sC = b.addStraight(18, wMain, { gapBefore: gapBase });
+      b.addBumperPairAt(sC.x, sC.y, sC.z, b.yaw, 5.2, 2.5, 20.0 + b.lvl * 0.6);
+      b.addEnemyAt(enemyB, sC.x, sC.y, sC.z, b.yaw, { patrolSpan: 6.0, speed: 1.4 * eSpd });
+      if (p.spikesEnabled) {
+        b.addSpikeTrapAt(sC.x, sC.y, sC.z, b.yaw, { width: 8.2, length: 4.4, phase: 1.1 });
+      }
+      if (p.lasersEnabled && b.lvl >= 4) {
+        const { fx, fz } = forwardVec(b.yaw);
+        b.addLaserTrapAt(sC.x + fx * 5.0, sC.y, sC.z + fz * 5.0, b.yaw, { laserMode: "pulse", phase: 1.5 });
+      }
+      if (opts?.orb) b.addVocabOrbAt(opts.orb, sC, { lateral: -5.6, forward: 3.0 });
     } else if (variant === 2) {
-      b.addSeesawBridge(2, 22.0, 12.6, 0.2, 1.05, 1.6);
-      const ch = b.addChokeBridge(18, 9.0, { gapBefore: 1.4, spinner: true });
-      b.addTntCrateAt(ch, { lateral: -2.6, forward: -4.8 });
-      const cr = b.addStraight(18, 22.0, { gapBefore: 1.5 });
-      b.addEnemyAt(enemyA, cr.x, cr.y, cr.z, b.yaw, { patrolSpan: 6.0, speed: 1.4 });
-      b.addEnemyAt(enemyC, cr.x, cr.y, cr.z, b.yaw, { patrolAxis: "forward", patrolSpan: 4.8, phase: 1.4, speed: 1.45 });
-      if (opts?.orb) b.addVocabOrbAt(opts.orb, cr, { lateral: 5.8, forward: 3.2 });
+      b.addSeesawBridge(2, wMain, 12.6, 0.2 + (b.lvl - 1) * 0.015, 1.05, 1.55 * p.gapScale);
+      const ch = b.addChokeBridge(18, p.chokeWidth, { gapBefore: gapBase, spinner: true });
+      b.addTntCrateAt(ch, { lateral: Math.min(2.2, p.chokeWidth * 0.28), forward: -4.8 });
+      const cr = b.addStraight(18, wMain, { gapBefore: gapBase });
+      b.addEnemyAt(enemyA, cr.x, cr.y, cr.z, b.yaw, { patrolSpan: 6.0, speed: 1.4 * eSpd });
+      b.addEnemyAt(enemyC, cr.x, cr.y, cr.z, b.yaw, {
+        patrolAxis: "forward",
+        patrolSpan: 4.8,
+        phase: 1.4,
+        speed: 1.45 * eSpd,
+      });
+      if (p.lasersEnabled) {
+        b.addLaserTrapAt(cr.x, cr.y, cr.z, b.yaw, {
+          laserMode: b.lvl >= 6 ? "sweep" : "pulse",
+          phase: 0.3,
+        });
+      }
+      if (p.isHardcore) {
+        b.addBalanceBeam(14, p.beamWidth, { gapBefore: 1.6, laser: true });
+      }
+      if (opts?.orb) b.addVocabOrbAt(opts.orb, cr, { lateral: 5.6, forward: 3.2 });
     } else if (variant === 3) {
-      const lanes = b.addSplitLanes(24, 10.5, 7.8);
+      const lanes = b.addSplitLanes(24, Math.max(8.0, 10.5 - (b.lvl - 1) * 0.35), 7.8);
       b.addBoostAt(lanes.leftX, b.y, lanes.leftZ, b.yaw);
-      b.addEnemyAt(enemyA, lanes.leftX, b.y, lanes.leftZ, b.yaw, { patrolSpan: 3.2, speed: 1.35 });
-      b.addPendulumAt(lanes.rightX, b.y, lanes.rightZ, b.yaw, 0.6, 1.4);
-      b.addEnemyAt(enemyB, lanes.rightX, b.y, lanes.rightZ, b.yaw, { patrolAxis: "forward", patrolSpan: 5.5, speed: 1.35 });
-      const ice = b.addIceLane(18, 21.5, 1.4);
+      b.addEnemyAt(enemyA, lanes.leftX, b.y, lanes.leftZ, b.yaw, { patrolSpan: 3.2, speed: 1.35 * eSpd });
+      b.addPendulumAt(lanes.rightX, b.y, lanes.rightZ, b.yaw, 0.6, 1.45);
+      b.addEnemyAt(enemyB, lanes.rightX, b.y, lanes.rightZ, b.yaw, {
+        patrolAxis: "forward",
+        patrolSpan: 5.5,
+        speed: 1.35 * eSpd,
+      });
+      if (p.spikesEnabled) {
+        const { fx, fz } = forwardVec(b.yaw);
+        b.addSpikeTrapAt(lanes.leftX + fx * 6.5, b.y, lanes.leftZ + fz * 6.5, b.yaw, {
+          width: 5.4,
+          length: 4.2,
+          phase: 0.6,
+        });
+      }
+      const ice = b.addIceLane(18, wMain, gapBase);
       b.addSpinnerAt(ice.x, ice.y, ice.z, 6.4, -1.45, 0.5);
-      if (opts?.includeTnt) b.addTntCrateAt(ice, { lateral: -6.0, forward: 4.2 });
-      if (opts?.orb) b.addVocabOrbAt(opts.orb, ice, { lateral: 6.0, forward: -4.0 });
-      b.addMovingBridge(12.0, 14.5, 2.8, 1.0, 0.4, 1.6, 0.1);
+      if (opts?.includeTnt) b.addTntCrateAt(ice, { lateral: -5.8, forward: 4.2 });
+      if (opts?.orb) b.addVocabOrbAt(opts.orb, ice, { lateral: 5.8, forward: -4.0 });
+      b.addMovingBridge(
+        12.0,
+        Math.max(10.5, 14.5 - (b.lvl - 1) * 0.65),
+        2.8 + (b.lvl - 1) * 0.28,
+        1.0,
+        0.4,
+        1.55 * p.gapScale,
+        0.1,
+      );
     } else {
-      b.addHexField(4, 5, 3.1, 0.92, 1.5);
-      const land = b.addJumpPadVault(10.0, 21.5, 7.4, 2.3, 16.0, 22.0, 19.2);
-      b.addPistonGauntlet(land, 2);
-      b.addEnemyAt(enemyA, land.x, land.y, land.z, b.yaw, { patrolSpan: 5.5, speed: 1.4 });
-      if (opts?.includeTnt) b.addTntCrateAt(land, { lateral: 5.8, forward: 3.6 });
-      b.addCrumblingBridge(3, 6.0, 13.5, 1.15, 0.95);
-      if (opts?.orb) b.addVocabOrbAt(opts.orb, land, { lateral: -5.8, forward: -3.0 });
+      b.addHexField(4, b.lvl >= 6 ? 4 : 5, b.lvl >= 6 ? 2.85 : 3.1, p.crumbleDelay, 1.45 * p.gapScale);
+      const land = b.addJumpPadVault(
+        10.0,
+        wMain,
+        7.4 * Math.min(1.18, p.gapScale),
+        2.3,
+        16.0,
+        wMain,
+        19.2 + (b.lvl >= 6 ? 0.6 : 0),
+      );
+      b.addPistonGauntlet(land, b.lvl >= 6 ? 3 : 2);
+      b.addEnemyAt(enemyA, land.x, land.y, land.z, b.yaw, { patrolSpan: 5.5, speed: 1.4 * eSpd });
+      if (p.extraEnemies >= 2) {
+        b.addEnemyAt(enemyC, land.x, land.y, land.z, b.yaw, {
+          patrolAxis: "forward",
+          patrolSpan: 4.2,
+          speed: 1.35 * eSpd,
+          phase: 2.1,
+        });
+      }
+      if (opts?.includeTnt) b.addTntCrateAt(land, { lateral: 5.6, forward: 3.6 });
+      if (b.lvl >= 3) {
+        b.addBalanceBeam(15, p.beamWidth, { gapBefore: gapBase, laser: b.lvl >= 5 });
+      } else {
+        b.addCrumblingBridge(3, 6.0, 13.5, 1.15, p.crumbleDelay);
+      }
+      if (opts?.orb) b.addVocabOrbAt(opts.orb, land, { lateral: -5.6, forward: -3.0 });
     }
   };
 
@@ -1794,13 +2195,15 @@ export function buildRunnerCourse(level: number): RunnerCourse {
       ? [0, -HALF_PI, HALF_PI, HALF_PI, -HALF_PI, 0, -HALF_PI, HALF_PI, HALF_PI, -HALF_PI]
       : [0, HALF_PI, -HALF_PI, -HALF_PI, HALF_PI, 0, HALF_PI, -HALF_PI, -HALF_PI, HALF_PI];
 
-  const tntGateSlots = new Set([0, 1, 3, 4, 6, 8]);
+  const tntGateSlots = p.isHardcore
+    ? new Set([0, 1, 2, 3, 4, 6, 7, 8])
+    : new Set([0, 1, 3, 4, 6, 8]);
   const orbSlots = new Map<number, number>([
     [0, 0],
     [4, 1],
     [8, 2],
   ]);
-  const climbGateSlot = b.lvl % 2 === 1 ? 5 : 3;
+  const climbGateSlots = p.isHardcore ? new Set([2, 6]) : new Set([b.lvl % 2 === 1 ? 5 : 3]);
 
   for (let gateIdx = 0; gateIdx < 10; gateIdx++) {
     const tYaw = turnPlan[gateIdx];
@@ -1809,7 +2212,7 @@ export function buildRunnerCourse(level: number): RunnerCourse {
     }
 
     const variant = gateIdx === 1 ? 1 : (gateIdx + b.lvl) % 5;
-    const isClimb = gateIdx === climbGateSlot;
+    const isClimb = climbGateSlots.has(gateIdx);
     const orbIdx = orbSlots.get(gateIdx);
 
     addMegaGauntlet(gateIdx, variant, {
@@ -1827,9 +2230,15 @@ export function buildRunnerCourse(level: number): RunnerCourse {
     }
   }
 
-  const finR = b.addRamp(14, 1.8, 21.5, 1.5);
+  const finR = b.addRamp(14, 1.8, p.trackWidth, 1.5);
   b.addBoostAt(finR.x, (finR.yStart! + finR.yEnd!) * 0.5, finR.z, finR.yaw!);
-  b.addJumpPadVault(10.0, 21.5, 7.4, 2.3, 12.0, 22.0, 19.2);
+  if (p.lasersEnabled) {
+    b.addLaserTrapAt(finR.x, (finR.yStart! + finR.yEnd!) * 0.5, finR.z, finR.yaw!, {
+      laserMode: p.isHardcore ? "sweep" : "pulse",
+      phase: 1.2,
+    });
+  }
+  b.addJumpPadVault(10.0, p.trackWidth, 7.4, 2.3, 12.0, p.trackWidth, 19.2);
   return b.build(theme);
 }
 
@@ -1992,6 +2401,42 @@ export function sampleCourseSurfaceAt(
       }
     }
   }
+
+  // Solid wall tops are also walkable landing ledges (prevents clipping into top of 2D chimney walls)
+  for (const wall of course.walls || []) {
+    const yaw = wall.yaw || 0;
+    const { lx, lz } = worldToLocalXZ(px, pz, wall.x, wall.z, yaw);
+    const halfW = wall.width * 0.5 + pad;
+    const halfL = wall.length * 0.5 + pad;
+    if (Math.abs(lx) > halfW || Math.abs(lz) > halfL) {
+      continue;
+    }
+    const topY = wall.y + wall.height;
+    if (topY <= py + 0.55 && topY >= py - 1.25) {
+      if (!best || topY > best.surfaceY) {
+        best = {
+          platform: {
+            id: wall.id,
+            kind: "static",
+            x: wall.x,
+            y: topY,
+            z: wall.z,
+            width: wall.width,
+            length: wall.length,
+            thickness: wall.height,
+            yaw: wall.yaw,
+          },
+          surfaceY: topY,
+          carryVx: 0,
+          carryVy: 0,
+          carryVz: 0,
+          friction: 1.0,
+          tiltAngle: 0,
+        };
+      }
+    }
+  }
+
   return best;
 }
 
@@ -2002,6 +2447,20 @@ export interface WallCollisionResult {
   nx: number;
   nz: number;
   canWallJump: boolean;
+}
+
+export interface SolidBlockCollisionResult {
+  resolvedX: number;
+  resolvedY: number;
+  resolvedZ: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  hitWall: CourseWall | null;
+  hitPlatform: CoursePlatform | null;
+  canWallJump: boolean;
+  hitCeiling: boolean;
+  collided: boolean;
 }
 
 /**
@@ -2017,7 +2476,7 @@ export function evaluateWallCollisions(
   playerHeight: number,
 ): WallCollisionResult | null {
   for (const wall of course.walls || []) {
-    if (py + playerHeight <= wall.y + 0.08 || py >= wall.y + wall.height - 0.08) {
+    if (py + playerHeight <= wall.y + 0.05 || py >= wall.y + wall.height - 0.12) {
       continue;
     }
     const yaw = wall.yaw || 0;
@@ -2030,7 +2489,7 @@ export function evaluateWallCollisions(
       const { fx, fz, rx, rz } = forwardVec(yaw);
       if (penZ <= penX) {
         const signZ = lz >= 0 ? 1 : -1;
-        const clampedLz = signZ * hl;
+        const clampedLz = signZ * (hl + 0.002);
         const nx = -fx * signZ;
         const nz = -fz * signZ;
         return {
@@ -2043,7 +2502,7 @@ export function evaluateWallCollisions(
         };
       }
       const signX = lx >= 0 ? 1 : -1;
-      const clampedLx = signX * hw;
+      const clampedLx = signX * (hw + 0.002);
       const nx = rx * signX;
       const nz = rz * signX;
       return {
@@ -2057,6 +2516,167 @@ export function evaluateWallCollisions(
     }
   }
   return null;
+}
+
+/**
+ * Multi-pass solid oriented-box collision solver for 2D climb towers & CourseWalls.
+ * Blocks horizontal phase-through on ALL CourseWalls and ALL elevated 2D climb platforms,
+ * enforces underside ceiling head-bonks when rising, and preserves wall-jump slide normals.
+ */
+export function evaluateSolidBlockCollisions(
+  course: RunnerCourse,
+  px: number,
+  py: number,
+  pz: number,
+  playerVy: number,
+  playerRadius: number,
+  playerHeight: number,
+  timeSec: number,
+  activeClimbZone?: CourseClimbZone | null,
+  collapsedPlatformIds?: ReadonlySet<string>,
+): SolidBlockCollisionResult {
+  let rxPos = px;
+  let ryPos = py;
+  let rzPos = pz;
+  let outNx = 0;
+  let outNy = 0;
+  let outNz = 0;
+  let hitWall: CourseWall | null = null;
+  let hitPlatform: CoursePlatform | null = null;
+  let canWallJump = false;
+  let hitCeiling = false;
+  let collided = false;
+
+  interface SolidBox {
+    x: number;
+    z: number;
+    yaw: number;
+    halfW: number;
+    halfL: number;
+    yMin: number;
+    yMax: number;
+    wall: CourseWall | null;
+    platform: CoursePlatform | null;
+    wallJump: boolean;
+  }
+
+  const boxes: SolidBox[] = [];
+  for (const wall of course.walls || []) {
+    boxes.push({
+      x: wall.x,
+      z: wall.z,
+      yaw: wall.yaw || 0,
+      halfW: wall.width * 0.5,
+      halfL: wall.length * 0.5,
+      yMin: wall.y,
+      yMax: wall.y + wall.height,
+      wall,
+      platform: null,
+      wallJump: Boolean(wall.wallJump),
+    });
+  }
+
+  if (activeClimbZone) {
+    const zHalfL = activeClimbZone.length * 0.5 + 8.0;
+    const zHalfW = activeClimbZone.corridorWidth * 0.95 + 4.0;
+    for (const plat of course.platforms) {
+      if (collapsedPlatformIds?.has(plat.id)) continue;
+      if (plat.kind === "ramp" || plat.kind === "seesaw" || plat.kind === "bridge_segment") continue;
+      const tr = getPlatformTransformAt(plat, timeSec);
+      const inZone = worldToLocalXZ(tr.x, tr.z, activeClimbZone.x, activeClimbZone.z, activeClimbZone.yaw);
+      if (
+        Math.abs(inZone.lz) > zHalfL ||
+        Math.abs(inZone.lx) > zHalfW ||
+        tr.y < activeClimbZone.yBase - 2.0 ||
+        tr.y > activeClimbZone.yTop + 6.0
+      ) {
+        continue;
+      }
+      boxes.push({
+        x: tr.x,
+        z: tr.z,
+        yaw: plat.yaw || 0,
+        halfW: plat.width * 0.5,
+        halfL: plat.length * 0.5,
+        yMin: tr.y - plat.thickness,
+        yMax: tr.y,
+        wall: null,
+        platform: plat,
+        wallJump: false,
+      });
+    }
+  }
+
+  for (let pass = 0; pass < 3; pass++) {
+    let passHit = false;
+    for (const box of boxes) {
+      // Allow clean step-on onto top surface (handled by sampleCourseSurfaceAt)
+      if (ryPos >= box.yMax - 0.16) continue;
+      if (ryPos + playerHeight <= box.yMin + 0.03) continue;
+
+      const { lx, lz } = worldToLocalXZ(rxPos, rzPos, box.x, box.z, box.yaw);
+      const hw = box.halfW + playerRadius;
+      const hl = box.halfL + playerRadius;
+      if (Math.abs(lx) >= hw || Math.abs(lz) >= hl) continue;
+
+      const penX = hw - Math.abs(lx);
+      const penZ = hl - Math.abs(lz);
+      const penBot = ryPos + playerHeight - box.yMin;
+
+      // Head-bonk against underside of elevated ledge or chimney wall while rising
+      if (playerVy > 0.1 && penBot > 0 && penBot < 0.72 && penBot <= Math.min(penX, penZ) + 0.22) {
+        ryPos = box.yMin - playerHeight - 0.01;
+        outNy = -1;
+        hitCeiling = true;
+        collided = true;
+        passHit = true;
+        if (box.wall) hitWall = box.wall;
+        if (box.platform) hitPlatform = box.platform;
+        continue;
+      }
+
+      const { fx, fz, rx, rz } = forwardVec(box.yaw);
+      if (penZ <= penX) {
+        const signZ = lz >= 0 ? 1 : -1;
+        const clampedLz = signZ * (hl + 0.002);
+        rxPos = box.x + rx * lx - fx * clampedLz;
+        rzPos = box.z + rz * lx - fz * clampedLz;
+        outNx = -fx * signZ;
+        outNz = -fz * signZ;
+      } else {
+        const signX = lx >= 0 ? 1 : -1;
+        const clampedLx = signX * (hw + 0.002);
+        rxPos = box.x + rx * clampedLx - fx * lz;
+        rzPos = box.z + rz * clampedLx - fz * lz;
+        outNx = rx * signX;
+        outNz = rz * signX;
+      }
+      collided = true;
+      passHit = true;
+      if (box.wall) {
+        hitWall = box.wall;
+        if (box.wallJump) canWallJump = true;
+      }
+      if (box.platform) {
+        hitPlatform = box.platform;
+      }
+    }
+    if (!passHit) break;
+  }
+
+  return {
+    resolvedX: rxPos,
+    resolvedY: ryPos,
+    resolvedZ: rzPos,
+    nx: outNx,
+    ny: outNy,
+    nz: outNz,
+    hitWall,
+    hitPlatform,
+    canWallJump,
+    hitCeiling,
+    collided,
+  };
 }
 
 export function getActiveClimbZone(
@@ -2249,12 +2869,74 @@ export function evaluateEnemyCollisions(
 }
 
 export interface ObstacleHitResult {
-  kind: "spinner" | "pendulum" | "bumper" | "boost" | "jumppad" | "piston";
+  kind:
+    | "spinner"
+    | "pendulum"
+    | "bumper"
+    | "boost"
+    | "jumppad"
+    | "piston"
+    | "spike_trap"
+    | "laser_trap";
   obstacleId: string;
   knockVx: number;
   knockVy: number;
   knockVz: number;
   isHazard: boolean;
+}
+
+export interface SpikeTrapState {
+  state: "idle" | "telegraph" | "active";
+  extension: number; // 0..1
+  glow: number; // 0..1 warning intensity
+}
+
+export function getSpikeTrapStateAt(obs: CourseObstacle, timeSec: number): SpikeTrapState {
+  const period = Math.max(1.2, obs.cyclePeriod ?? 3.4);
+  const activeDur = Math.min(period * 0.5, obs.activeDuration ?? 1.0);
+  const telegraphDur = Math.min(period - activeDur - 0.15, obs.telegraphDuration ?? 0.68);
+  const raw = (timeSec + (obs.phase ?? 0)) % period;
+  const cycleT = raw < 0 ? raw + period : raw;
+
+  if (cycleT < activeDur) {
+    const ramp = Math.min(1, cycleT / 0.08, (activeDur - cycleT) / 0.12);
+    return { state: "active", extension: Math.max(0.25, ramp), glow: 1 };
+  }
+  if (cycleT >= period - telegraphDur) {
+    const t = (cycleT - (period - telegraphDur)) / Math.max(0.05, telegraphDur);
+    return { state: "telegraph", extension: 0.12 * t, glow: 0.35 + 0.65 * Math.abs(Math.sin(t * Math.PI * 3)) };
+  }
+  return { state: "idle", extension: 0, glow: 0 };
+}
+
+export interface LaserTrapState {
+  active: boolean;
+  telegraph: boolean;
+  beamY: number;
+  beamOffsetFwd: number;
+  span: number;
+}
+
+export function getLaserTrapStateAt(obs: CourseObstacle, timeSec: number): LaserTrapState {
+  const span = obs.laserSpan ?? 14.0;
+  const beamY = obs.y + (obs.laserHeight ?? 0.78);
+  const mode = obs.laserMode ?? "pulse";
+
+  if (mode === "sweep") {
+    const amp = obs.sweepAmp ?? 4.8;
+    const spd = obs.sweepSpeed ?? 1.35;
+    const beamOffsetFwd = Math.sin(timeSec * spd + (obs.phase ?? 0)) * amp;
+    return { active: true, telegraph: false, beamY, beamOffsetFwd, span };
+  }
+
+  const period = Math.max(1.4, obs.cyclePeriod ?? 3.2);
+  const activeDur = Math.min(period * 0.65, obs.activeDuration ?? 1.5);
+  const teleDur = Math.min(period - activeDur - 0.1, obs.telegraphDuration ?? 0.45);
+  const raw = (timeSec + (obs.phase ?? 0)) % period;
+  const cycleT = raw < 0 ? raw + period : raw;
+  const active = cycleT < activeDur;
+  const telegraph = !active && cycleT >= period - teleDur;
+  return { active, telegraph, beamY, beamOffsetFwd: 0, span };
 }
 
 export function getSpinnerAngle(obs: CourseObstacle, timeSec: number): number {
@@ -2320,7 +3002,8 @@ export function getPistonStateAt(
 }
 
 /**
- * Evaluates live collisions between the runner cylinder and spinners, pendulums, pistons, bumpers, boost pads, and jump pads.
+ * Evaluates live collisions between the runner cylinder and spinners, pendulums, pistons, bumpers,
+ * spike floor traps, pulsing/sweeping lasers, boost pads, and jump pads.
  */
 export function evaluateObstacleCollisions(
   course: RunnerCourse,
@@ -2469,6 +3152,60 @@ export function evaluateObstacleCollisions(
           isHazard: true,
         };
       }
+      continue;
+    }
+
+    if (obs.kind === "spike_trap") {
+      const sp = getSpikeTrapStateAt(obs, timeSec);
+      if (sp.state !== "active") continue;
+      const yaw = obs.yaw || 0;
+      const { lx, lz } = worldToLocalXZ(px, pz, obs.x, obs.z, yaw);
+      const hw = (obs.width ?? 6.4) * 0.5 + playerRadius * 0.4;
+      const hl = (obs.length ?? 4.6) * 0.5 + playerRadius * 0.4;
+      const spikeTop = obs.y + (obs.spikeHeight ?? 1.05) * sp.extension;
+      if (Math.abs(lx) <= hw && Math.abs(lz) <= hl && py <= spikeTop && py + playerHeight >= obs.y) {
+        const { fx, fz } = forwardVec(yaw);
+        const force = obs.knockForce ?? 22.0;
+        return {
+          kind: "spike_trap",
+          obstacleId: obs.id,
+          knockVx: -fx * (force * 0.68),
+          knockVy: 11.4,
+          knockVz: -fz * (force * 0.68),
+          isHazard: true,
+        };
+      }
+      continue;
+    }
+
+    if (obs.kind === "laser_trap") {
+      const ls = getLaserTrapStateAt(obs, timeSec);
+      if (!ls.active) continue;
+      const yaw = obs.yaw || 0;
+      const { fx, fz } = forwardVec(yaw);
+      const bx = obs.x + fx * ls.beamOffsetFwd;
+      const bz = obs.z + fz * ls.beamOffsetFwd;
+      const { lx, lz } = worldToLocalXZ(px, pz, bx, bz, yaw);
+      const halfSpan = ls.span * 0.5 + playerRadius * 0.5;
+      const beamRad = 0.34 + playerRadius * 0.6;
+      if (
+        Math.abs(lx) <= halfSpan &&
+        Math.abs(lz) <= beamRad &&
+        py <= ls.beamY + 0.36 &&
+        py + playerHeight >= ls.beamY - 0.36
+      ) {
+        const force = obs.knockForce ?? 23.0;
+        const pushSign = lz >= 0 ? -1 : 1;
+        return {
+          kind: "laser_trap",
+          obstacleId: obs.id,
+          knockVx: fx * pushSign * (force * 0.72),
+          knockVy: 9.8,
+          knockVz: fz * pushSign * (force * 0.72),
+          isHazard: true,
+        };
+      }
+      continue;
     }
   }
   return null;

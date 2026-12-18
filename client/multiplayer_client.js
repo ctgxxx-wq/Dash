@@ -14,6 +14,7 @@ const RECONNECT_BACKOFF_FACTOR = 1.8;
 const PROFILE_MIN_INTERVAL_MS = 210;
 const EMOTE_MIN_INTERVAL_MS = 260;
 const SLAP_MIN_INTERVAL_MS = 1_050;
+const POWER_CAST_MIN_INTERVAL_MS = 1_900;
 
 const APPEARANCE_KEYS = [
   "skin",
@@ -33,6 +34,7 @@ const APPEARANCE_KEYS = [
 
 const VALID_ANIMS = new Set(["idle", "walk", "run", "jump", "ride", "sit", "wave", "tumble"]);
 const VALID_EMOTES = new Set(["wave", "jump", "cheer"]);
+const VALID_POWERS = new Set(["boost", "shield", "frost", "boing"]);
 const RIDE_ID_RE = /^[a-zA-Z0-9_#-]+$/;
 const ROOM_ID_RE = /^[a-zA-Z0-9_-]+$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
@@ -181,6 +183,8 @@ export function createMultiplayerClient(options = {}) {
     onPeerEmote,
     onPeerSlap,
     onRoomSettings,
+    onRoundState,
+    onPowerEffect,
     onPeerLeave,
     onOnlineCountChange,
   } = options;
@@ -209,6 +213,7 @@ export function createMultiplayerClient(options = {}) {
   let lastProfileSentAt = 0;
   let lastEmoteSentAt = 0;
   let lastSlapSentAt = 0;
+  let lastPowerCastSentAt = 0;
   let latestProfileCache = null;
 
   function setOnlineCount(nextCount) {
@@ -418,6 +423,26 @@ export function createMultiplayerClient(options = {}) {
     return ok;
   }
 
+  function sendPowerCast({ targetId, powerKind } = {}) {
+    if (!multiplayerEnabled || !isConnected()) return false;
+    if (typeof targetId !== "string" || !targetId.trim()) return false;
+    if (typeof powerKind !== "string" || !VALID_POWERS.has(powerKind)) return false;
+    const now = Date.now();
+    if (now - lastPowerCastSentAt < POWER_CAST_MIN_INTERVAL_MS) return false;
+    const ok = safeSendJson({
+      t: "power_cast",
+      targetId: targetId.trim().slice(0, 32),
+      powerKind,
+    });
+    if (ok) {
+      lastPowerCastSentAt = now;
+      if (httpModeActive) {
+        void pumpHttpSync();
+      }
+    }
+    return ok;
+  }
+
   function forcePoseSync() {
     return syncPoseTick(true);
   }
@@ -578,6 +603,13 @@ export function createMultiplayerClient(options = {}) {
           onOnlineCountChange?.(onlineCount);
         }
         onWelcome?.(msg);
+        if (msg.round) {
+          onRoundState?.({
+            type: "mp_round_state",
+            round: msg.round,
+            serverNow: msg.serverNow || Date.now(),
+          });
+        }
         break;
       }
       case "mp_join": {
@@ -613,6 +645,14 @@ export function createMultiplayerClient(options = {}) {
       }
       case "mp_room_settings": {
         onRoomSettings?.(msg);
+        break;
+      }
+      case "mp_round_state": {
+        onRoundState?.(msg);
+        break;
+      }
+      case "mp_power_effect": {
+        onPowerEffect?.(msg, selfId);
         break;
       }
       case "mp_leave": {
@@ -870,6 +910,7 @@ export function createMultiplayerClient(options = {}) {
     sendProfile,
     sendEmote,
     sendSlap,
+    sendPowerCast,
     forcePoseSync,
     reconnectRoom,
     getSelfId: () => selfId,

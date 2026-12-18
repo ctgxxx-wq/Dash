@@ -9,12 +9,17 @@ import {
 } from "./german_curriculum";
 import { checkIslandContentPolicy } from "./content_policy";
 import { sanitizePlainText } from "./security";
+import type { ClassroomRoundFinisher, ClassroomRoundState } from "./types";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_ROOMS = 200;
 const MAX_STUDENTS_PER_ROOM = 80;
 const ROOM_IDLE_TTL_MS = 1000 * 60 * 60 * 24;
 const PERSIST_PATH = path.resolve("/tmp/geminisland_classrooms_v1.json");
+const DEFAULT_ROUND_DURATION_SEC = 420; // 7 minutes
+const MIN_ROUND_DURATION_SEC = 120; // 2 minutes
+const MAX_ROUND_DURATION_SEC = 900; // 15 minutes
+const ROUND_COUNTDOWN_MS = 5_000;
 
 export interface ClassroomStudent {
   id: string;
@@ -24,6 +29,7 @@ export interface ClassroomStudent {
   unlockedLevel: number;
   completedStationIds: string[];
   stationStars: Record<string, number>;
+  loungeBonus: number;
   totalScore: number;
   joinedAt: number;
   lastActiveAt: number;
@@ -40,6 +46,7 @@ export interface ClassroomRoom {
   createdAt: number;
   lastActivityAt: number;
   settings?: ClassroomRoomSettings;
+  round: ClassroomRoundState;
   students: Record<string, ClassroomStudent>;
 }
 
@@ -50,6 +57,7 @@ export interface PublicClassroomStudent {
   unlockedLevel: number;
   completedStationIds: string[];
   stationStars: Record<string, number>;
+  loungeBonus: number;
   totalScore: number;
   joinedAt: number;
   lastActiveAt: number;
@@ -60,6 +68,8 @@ export interface PublicClassroomSummary {
   title: string;
   createdAt: number;
   slapEnabled: boolean;
+  round: ClassroomRoundState;
+  serverNow: number;
   studentCount: number;
   students: PublicClassroomStudent[];
 }
@@ -79,6 +89,42 @@ function sanitizeAvatarColor(raw: unknown): string {
   return "#3b82f6";
 }
 
+function clampRoundDurationSec(raw: unknown, fallback = DEFAULT_ROUND_DURATION_SEC): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(MIN_ROUND_DURATION_SEC, Math.min(MAX_ROUND_DURATION_SEC, Math.round(n)));
+}
+
+function clampRoundLevel(raw: unknown, fallback = 1): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(TOTAL_GRAMMAR_LEVELS, Math.trunc(n)));
+}
+
+function createInitialRoundState(): ClassroomRoundState {
+  return {
+    phase: "lobby",
+    roundNumber: 0,
+    roundLevel: 1,
+    durationSec: DEFAULT_ROUND_DURATION_SEC,
+    countdownEndsAt: null,
+    roundEndsAt: null,
+    finishers: [],
+  };
+}
+
+function cloneRoundState(round: ClassroomRoundState): ClassroomRoundState {
+  return {
+    phase: round.phase,
+    roundNumber: round.roundNumber,
+    roundLevel: round.roundLevel,
+    durationSec: round.durationSec,
+    countdownEndsAt: round.countdownEndsAt,
+    roundEndsAt: round.roundEndsAt,
+    finishers: round.finishers.map((f) => ({ ...f })),
+  };
+}
+
 function safeCompareTokens(a: unknown, b: unknown): boolean {
   if (typeof a !== "string" || typeof b !== "string") return false;
   const cleanA = a.trim();
@@ -89,6 +135,15 @@ function safeCompareTokens(a: unknown, b: unknown): boolean {
   return nodeCrypto.timingSafeEqual(da, db);
 }
 
+function computeStudentTotalScore(student: ClassroomStudent): number {
+  let score = 0;
+  for (const sid of student.completedStationIds) {
+    const stars = student.stationStars[sid] || 1;
+    score += 50 + stars * 25;
+  }
+  return score + Math.max(0, Math.trunc(student.loungeBonus || 0));
+}
+
 function toPublicStudent(s: ClassroomStudent): PublicClassroomStudent {
   return {
     id: s.id,
@@ -97,6 +152,7 @@ function toPublicStudent(s: ClassroomStudent): PublicClassroomStudent {
     unlockedLevel: s.unlockedLevel,
     completedStationIds: [...s.completedStationIds],
     stationStars: { ...s.stationStars },
+    loungeBonus: Math.max(0, Math.trunc(s.loungeBonus || 0)),
     totalScore: s.totalScore,
     joinedAt: s.joinedAt,
     lastActiveAt: s.lastActiveAt,
@@ -116,18 +172,51 @@ function toPublicRoom(room: ClassroomRoom): PublicClassroomSummary {
     title: room.title,
     createdAt: room.createdAt,
     slapEnabled: room.settings?.slapEnabled !== false,
+    round: cloneRoundState(room.round),
+    serverNow: Date.now(),
     studentCount: students.length,
     students,
   };
 }
 
+interface RoomTimerHandles {
+  countdown?: ReturnType<typeof setTimeout>;
+  end?: ReturnType<typeof setTimeout>;
+}
+
 export class ClassroomHub {
   private rooms = new Map<string, ClassroomRoom>();
+  private roundTimers = new Map<string, RoomTimerHandles>();
   private onRoomEvent?: (roomCode: string, payload: unknown) => void;
 
   constructor(options?: { onRoomEvent?: (roomCode: string, payload: unknown) => void }) {
     this.onRoomEvent = options?.onRoomEvent;
     this.loadFromDisk();
+  }
+
+  public dispose(): void {
+    for (const code of [...this.roundTimers.keys()]) {
+      this.clearRoomTimers(code);
+    }
+  }
+
+  private clearRoomTimers(code: string): void {
+    const handles = this.roundTimers.get(code);
+    if (!handles) return;
+    if (handles.countdown) clearTimeout(handles.countdown);
+    if (handles.end) clearTimeout(handles.end);
+    this.roundTimers.delete(code);
+  }
+
+  private broadcastRoundState(room: ClassroomRoom): void {
+    const summary = toPublicRoom(room);
+    this.onRoomEvent?.(room.code, {
+      type: "mp_round_state",
+      roomCode: room.code,
+      round: summary.round,
+      serverNow: summary.serverNow,
+      room: summary,
+    });
   }
 
   private generateUniqueCode(): string {
@@ -146,6 +235,7 @@ export class ClassroomHub {
     const now = Date.now();
     for (const [code, room] of this.rooms.entries()) {
       if (now - room.lastActivityAt > ROOM_IDLE_TTL_MS) {
+        this.clearRoomTimers(code);
         this.rooms.delete(code);
       }
     }
@@ -159,6 +249,7 @@ export class ClassroomHub {
         }
       }
       if (!oldestCode) break;
+      this.clearRoomTimers(oldestCode);
       this.rooms.delete(oldestCode);
     }
   }
@@ -196,10 +287,38 @@ export class ClassroomHub {
                 sRaw.stationStars && typeof sRaw.stationStars === "object"
                   ? { ...(sRaw.stationStars as Record<string, number>) }
                   : {},
+              loungeBonus: Math.max(0, Math.trunc(Number(sRaw.loungeBonus) || 0)),
               totalScore: Math.max(0, Math.trunc(Number(sRaw.totalScore) || 0)),
               joinedAt: Number(sRaw.joinedAt) || now,
               lastActiveAt: Number(sRaw.lastActiveAt) || now,
             };
+          }
+        }
+        const rawRound = r.round && typeof r.round === "object" ? r.round : null;
+        const round: ClassroomRoundState = createInitialRoundState();
+        if (rawRound) {
+          round.roundNumber = Math.max(0, Math.trunc(Number(rawRound.roundNumber) || 0));
+          round.roundLevel = clampRoundLevel(rawRound.roundLevel, 1);
+          round.durationSec = clampRoundDurationSec(rawRound.durationSec, DEFAULT_ROUND_DURATION_SEC);
+          // After a server restart, safely return mid-round rooms to lobby or ended
+          if (rawRound.phase === "ended") {
+            round.phase = "ended";
+          } else {
+            round.phase = "lobby";
+          }
+          if (Array.isArray(rawRound.finishers)) {
+            round.finishers = rawRound.finishers
+              .filter((f: unknown): f is ClassroomRoundFinisher => Boolean(f && typeof f === "object"))
+              .map((f: ClassroomRoundFinisher, idx: number) => ({
+                studentId: String(f.studentId || ""),
+                name: String(f.name || "Runner"),
+                color: sanitizeAvatarColor(f.color),
+                rank: idx + 1,
+                elapsedSec: Math.max(0, Number(f.elapsedSec) || 0),
+                stars: Math.max(0, Math.min(3, Math.trunc(Number(f.stars) || 0))),
+                loungeBonus: Math.max(0, Math.trunc(Number(f.loungeBonus) || 0)),
+                finishedAt: Number(f.finishedAt) || now,
+              }));
           }
         }
         this.rooms.set(r.code, {
@@ -209,6 +328,7 @@ export class ClassroomHub {
           createdAt: Number(r.createdAt) || now,
           lastActivityAt: Number(r.lastActivityAt) || now,
           settings: { slapEnabled: r.settings?.slapEnabled !== false },
+          round,
           students,
         });
       }
@@ -230,7 +350,7 @@ export class ClassroomHub {
 
   public createRoom(
     rawTitle?: unknown,
-    options?: { slapEnabled?: unknown },
+    options?: { slapEnabled?: unknown; durationSec?: unknown; roundLevel?: unknown },
   ): {
     room: PublicClassroomSummary;
     hostToken: string;
@@ -246,6 +366,10 @@ export class ClassroomHub {
     const hostToken = nodeCrypto.randomBytes(16).toString("hex");
     const slapEnabled =
       typeof options?.slapEnabled === "boolean" ? options.slapEnabled : true;
+    const round = createInitialRoundState();
+    round.durationSec = clampRoundDurationSec(options?.durationSec, DEFAULT_ROUND_DURATION_SEC);
+    round.roundLevel = clampRoundLevel(options?.roundLevel, 1);
+
     const room: ClassroomRoom = {
       code,
       title,
@@ -253,6 +377,7 @@ export class ClassroomHub {
       createdAt: now,
       lastActivityAt: now,
       settings: { slapEnabled },
+      round,
       students: {},
     };
     this.rooms.set(code, room);
@@ -269,6 +394,14 @@ export class ClassroomHub {
     const room = this.rooms.get(code);
     if (!room) return true;
     return room.settings?.slapEnabled !== false;
+  }
+
+  public getRoundState(rawCode: unknown): ClassroomRoundState | null {
+    const code = normalizeClassCode(rawCode);
+    if (!code || code === "PUBLIC") return null;
+    const room = this.rooms.get(code);
+    if (!room) return null;
+    return cloneRoundState(room.round);
   }
 
   public verifyHostToken(rawCode: unknown, rawHostToken: unknown): boolean {
@@ -324,6 +457,268 @@ export class ClassroomHub {
       room: summary,
     });
     return { ok: true, room: summary };
+  }
+
+  public updateRoundConfig(
+    rawCode: unknown,
+    rawHostToken: unknown,
+    patch: { durationSec?: unknown; roundLevel?: unknown },
+  ):
+    | { ok: true; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    if (!safeCompareTokens(rawHostToken, room.hostToken)) {
+      return { ok: false, status: 403, error: "Only the classroom host can configure rounds." };
+    }
+    if (patch.durationSec !== undefined) {
+      room.round.durationSec = clampRoundDurationSec(patch.durationSec, room.round.durationSec);
+    }
+    if (patch.roundLevel !== undefined) {
+      room.round.roundLevel = clampRoundLevel(patch.roundLevel, room.round.roundLevel);
+    }
+    room.lastActivityAt = Date.now();
+    this.saveToDisk();
+    this.broadcastRoundState(room);
+    return { ok: true, room: toPublicRoom(room) };
+  }
+
+  public startRound(
+    rawCode: unknown,
+    rawHostToken: unknown,
+    opts?: { durationSec?: unknown; roundLevel?: unknown; countdownMs?: number },
+  ):
+    | { ok: true; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    if (!safeCompareTokens(rawHostToken, room.hostToken)) {
+      return { ok: false, status: 403, error: "Only the classroom host can start a round." };
+    }
+
+    this.clearRoomTimers(room.code);
+    if (opts?.durationSec !== undefined) {
+      room.round.durationSec = clampRoundDurationSec(opts.durationSec, room.round.durationSec);
+    }
+    if (opts?.roundLevel !== undefined) {
+      room.round.roundLevel = clampRoundLevel(opts.roundLevel, room.round.roundLevel);
+    }
+
+    const now = Date.now();
+    const countdownMs =
+      typeof opts?.countdownMs === "number" && Number.isFinite(opts.countdownMs)
+        ? Math.max(0, Math.min(10_000, Math.round(opts.countdownMs)))
+        : ROUND_COUNTDOWN_MS;
+    const countdownEndsAt = now + countdownMs;
+    const roundEndsAt = countdownEndsAt + room.round.durationSec * 1000;
+
+    room.round.roundNumber += 1;
+    room.round.finishers = [];
+    room.round.phase = countdownMs > 0 ? "countdown" : "running";
+    room.round.countdownEndsAt = countdownMs > 0 ? countdownEndsAt : null;
+    room.round.roundEndsAt = roundEndsAt;
+    room.lastActivityAt = now;
+    this.saveToDisk();
+
+    const handles: RoomTimerHandles = {};
+    const expectedRoundNum = room.round.roundNumber;
+
+    if (countdownMs > 0) {
+      handles.countdown = setTimeout(() => {
+        const cur = this.rooms.get(room.code);
+        if (!cur || cur.round.roundNumber !== expectedRoundNum || cur.round.phase !== "countdown") {
+          return;
+        }
+        cur.round.phase = "running";
+        cur.round.countdownEndsAt = null;
+        cur.lastActivityAt = Date.now();
+        this.saveToDisk();
+        this.broadcastRoundState(cur);
+      }, countdownMs);
+      handles.countdown.unref?.();
+    }
+
+    handles.end = setTimeout(() => {
+      const cur = this.rooms.get(room.code);
+      if (!cur || cur.round.roundNumber !== expectedRoundNum) return;
+      if (cur.round.phase !== "running" && cur.round.phase !== "countdown") return;
+      cur.round.phase = "ended";
+      cur.round.countdownEndsAt = null;
+      cur.round.roundEndsAt = Date.now();
+      cur.lastActivityAt = Date.now();
+      this.clearRoomTimers(cur.code);
+      this.saveToDisk();
+      this.broadcastRoundState(cur);
+    }, Math.max(50, roundEndsAt - now));
+    handles.end.unref?.();
+
+    this.roundTimers.set(room.code, handles);
+    this.broadcastRoundState(room);
+    return { ok: true, room: toPublicRoom(room) };
+  }
+
+  public endRound(
+    rawCode: unknown,
+    rawHostToken: unknown,
+  ):
+    | { ok: true; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    if (!safeCompareTokens(rawHostToken, room.hostToken)) {
+      return { ok: false, status: 403, error: "Only the classroom host can end the round." };
+    }
+    this.clearRoomTimers(room.code);
+    const now = Date.now();
+    room.round.phase = "ended";
+    room.round.countdownEndsAt = null;
+    room.round.roundEndsAt = now;
+    room.lastActivityAt = now;
+    this.saveToDisk();
+    this.broadcastRoundState(room);
+    return { ok: true, room: toPublicRoom(room) };
+  }
+
+  public resetToLobby(
+    rawCode: unknown,
+    rawHostToken: unknown,
+  ):
+    | { ok: true; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    if (!safeCompareTokens(rawHostToken, room.hostToken)) {
+      return { ok: false, status: 403, error: "Only the classroom host can return to the lobby." };
+    }
+    this.clearRoomTimers(room.code);
+    room.round.phase = "lobby";
+    room.round.countdownEndsAt = null;
+    room.round.roundEndsAt = null;
+    room.round.finishers = [];
+    room.lastActivityAt = Date.now();
+    this.saveToDisk();
+    this.broadcastRoundState(room);
+    return { ok: true, room: toPublicRoom(room) };
+  }
+
+  public recordRoundFinish(
+    rawCode: unknown,
+    params: {
+      studentId: unknown;
+      studentToken: unknown;
+      elapsedSec?: unknown;
+      stars?: unknown;
+    },
+  ):
+    | { ok: true; finisher: ClassroomRoundFinisher; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    const studentId = typeof params.studentId === "string" ? params.studentId : "";
+    const student = room.students[studentId];
+    if (!student) {
+      return { ok: false, status: 404, error: "Student record not found in this classroom." };
+    }
+    if (!safeCompareTokens(params.studentToken, student.studentToken)) {
+      return { ok: false, status: 403, error: "Invalid student session token." };
+    }
+    if (room.round.phase !== "running" && room.round.phase !== "ended") {
+      return { ok: false, status: 409, error: "No active round is currently running." };
+    }
+
+    const existing = room.round.finishers.find((f) => f.studentId === student.id);
+    if (existing) {
+      return { ok: true, finisher: { ...existing }, room: toPublicRoom(room) };
+    }
+
+    const now = Date.now();
+    const rawElapsed = Number(params.elapsedSec);
+    const elapsedSec =
+      Number.isFinite(rawElapsed) && rawElapsed >= 0
+        ? Math.min(MAX_ROUND_DURATION_SEC, Math.round(rawElapsed * 10) / 10)
+        : 0;
+    const stars = Math.max(0, Math.min(3, Math.trunc(Number(params.stars) || 0)));
+
+    const finisher: ClassroomRoundFinisher = {
+      studentId: student.id,
+      name: student.name,
+      color: student.color,
+      rank: room.round.finishers.length + 1,
+      elapsedSec,
+      stars,
+      loungeBonus: 0,
+      finishedAt: now,
+    };
+    room.round.finishers.push(finisher);
+    student.lastActiveAt = now;
+    room.lastActivityAt = now;
+    this.saveToDisk();
+    this.broadcastRoundState(room);
+    return { ok: true, finisher: { ...finisher }, room: toPublicRoom(room) };
+  }
+
+  public addLoungeBonus(
+    rawCode: unknown,
+    params: {
+      studentId: unknown;
+      studentToken: unknown;
+      points?: unknown;
+    },
+  ):
+    | { ok: true; student: PublicClassroomStudent; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    const studentId = typeof params.studentId === "string" ? params.studentId : "";
+    const student = room.students[studentId];
+    if (!student) {
+      return { ok: false, status: 404, error: "Student record not found in this classroom." };
+    }
+    if (!safeCompareTokens(params.studentToken, student.studentToken)) {
+      return { ok: false, status: 403, error: "Invalid student session token." };
+    }
+    const pts = Math.max(10, Math.min(50, Math.trunc(Number(params.points) || 15)));
+    student.loungeBonus = Math.min(5000, (student.loungeBonus || 0) + pts);
+    student.totalScore = computeStudentTotalScore(student);
+    student.lastActiveAt = Date.now();
+    room.lastActivityAt = student.lastActiveAt;
+
+    const finisher = room.round.finishers.find((f) => f.studentId === student.id);
+    if (finisher) {
+      finisher.loungeBonus += pts;
+    }
+
+    this.saveToDisk();
+    const summary = toPublicRoom(room);
+    const pubStudent = toPublicStudent(student);
+    this.onRoomEvent?.(room.code, {
+      type: "classroom_progress",
+      code: room.code,
+      student: pubStudent,
+      room: summary,
+    });
+    if (finisher) {
+      this.broadcastRoundState(room);
+    }
+    return { ok: true, student: pubStudent, room: summary };
   }
 
   public getRoomSummary(rawCode: unknown): PublicClassroomSummary | null {
@@ -397,6 +792,7 @@ export class ClassroomHub {
         unlockedLevel: 1,
         completedStationIds: [],
         stationStars: {},
+        loungeBonus: 0,
         totalScore: 0,
         joinedAt: now,
         lastActiveAt: now,
@@ -509,7 +905,9 @@ export class ClassroomHub {
       return { ok: false, status: 404, error: "Grammar station not found." };
     }
 
-    if (station.level > student.unlockedLevel) {
+    const isActiveRoundLevel =
+      room.round.phase === "running" && room.round.roundLevel === station.level;
+    if (station.level > student.unlockedLevel && !station.isHardcore && !isActiveRoundLevel) {
       return {
         ok: false,
         status: 403,
@@ -536,7 +934,11 @@ export class ClassroomHub {
       if (evaluation.stars > prevStars) {
         student.stationStars[station.id] = evaluation.stars;
       }
-      if (station.level >= student.unlockedLevel && student.unlockedLevel < TOTAL_GRAMMAR_LEVELS + 1) {
+      if (
+        !station.isHardcore &&
+        station.level >= student.unlockedLevel &&
+        student.unlockedLevel < TOTAL_GRAMMAR_LEVELS + 1
+      ) {
         const nextUnlock = Math.min(TOTAL_GRAMMAR_LEVELS + 1, station.level + 1);
         if (nextUnlock > student.unlockedLevel) {
           student.unlockedLevel = nextUnlock;
@@ -545,13 +947,7 @@ export class ClassroomHub {
       }
     }
 
-    // Recompute total score deterministically from best station stars & passed stations
-    let score = 0;
-    for (const sid of student.completedStationIds) {
-      const stars = student.stationStars[sid] || 1;
-      score += 50 + stars * 25;
-    }
-    student.totalScore = score;
+    student.totalScore = computeStudentTotalScore(student);
     this.saveToDisk();
 
     const summary = toPublicRoom(room);

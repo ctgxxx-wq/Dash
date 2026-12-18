@@ -135,6 +135,7 @@
           </div>
         </div>
         <span id="hud-combo-pill" class="hud-chip hud-combo-chip" hidden></span>
+        <span id="hud-round-timer" class="hud-chip hud-round-timer tabular-nums" hidden>07:00</span>
         <span id="hud-class-badge" class="hud-chip hud-class-badge" hidden></span>
       </div>
 
@@ -245,6 +246,26 @@
         </button>
       </div>
     </header>
+
+    <!-- FLOATING HOST ROUND CONTROLS BAR (visible only to classroom host) -->
+    <aside id="host-round-bar" class="host-round-bar" aria-label="Klassen-Runde steuern" hidden></aside>
+
+    <!-- PRE-ROUND SYNCHRONIZED CLASSROOM WAITING LOBBY OVERLAY -->
+    <section id="lobby-wait-overlay" class="lobby-wait-overlay" aria-label="Wartelobby" hidden></section>
+
+    <!-- SYNCHRONIZED 5-SECOND ROUND COUNTDOWN OVERLAY -->
+    <section id="countdown-overlay" class="countdown-overlay" aria-live="assertive" hidden>
+      <div class="countdown-card">
+        <div id="countdown-number" class="countdown-number tabular-nums">5</div>
+        <div id="countdown-sub" class="countdown-sub"></div>
+      </div>
+    </section>
+
+    <!-- EARLY-FINISHER / HOST LIVE 3D SPECTATOR TOP BAR -->
+    <header id="spectator-top-bar" class="spectator-top-bar" aria-label="Live-Zuschauer" hidden></header>
+
+    <!-- COLLAPSIBLE GERMAN & MATH BLITZ LOUNGE DOCK -->
+    <section id="spectator-lounge-dock" class="spectator-lounge-dock is-collapsed" aria-label="Blitz-Lounge" hidden></section>
 
     <!-- MOBILE VIRTUAL JOYSTICK + JUMP BUTTON -->
     <div id="mobile-controls" class="mobile-controls" hidden>

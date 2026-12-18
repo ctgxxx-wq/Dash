@@ -221,6 +221,49 @@ class RunnerSoundFX {
     this.tone({ freq: 329.63, type: "triangle", gain: 0.075, dur: 0.16, delay: 0.1 });
     this.tone({ freq: 293.66, type: "triangle", gain: 0.075, dur: 0.24, delay: 0.2 });
   }
+
+  playCountdownTick(isGo = false) {
+    if (isGo) {
+      this.tone({ freq: 523.25, endFreq: 783.99, type: "triangle", gain: 0.11, dur: 0.16 });
+      this.tone({ freq: 783.99, endFreq: 1046.5, type: "sine", gain: 0.11, dur: 0.34, delay: 0.08 });
+      return;
+    }
+    this.tone({ freq: 660, endFreq: 587.33, type: "triangle", gain: 0.085, dur: 0.12 });
+  }
+
+  playLaserZap() {
+    this.tone({ freq: 920, endFreq: 180, type: "sawtooth", gain: 0.11, dur: 0.22 });
+    this.tone({ freq: 440, endFreq: 110, type: "square", gain: 0.06, dur: 0.16, delay: 0.03 });
+  }
+
+  playSpikeHit() {
+    this.tone({ freq: 310, endFreq: 85, type: "sawtooth", gain: 0.12, dur: 0.18 });
+    this.tone({ freq: 780, endFreq: 420, type: "triangle", gain: 0.07, dur: 0.09 });
+  }
+
+  playShieldGain() {
+    this.tone({ freq: 440, endFreq: 880, type: "sine", gain: 0.09, dur: 0.22 });
+    this.tone({ freq: 660, endFreq: 1320, type: "triangle", gain: 0.07, dur: 0.24, delay: 0.06 });
+  }
+
+  playShieldBlock() {
+    this.tone({ freq: 880, endFreq: 320, type: "sine", gain: 0.11, dur: 0.22 });
+    this.tone({ freq: 1180, endFreq: 560, type: "triangle", gain: 0.08, dur: 0.16, delay: 0.02 });
+  }
+
+  playPowerCast() {
+    this.tone({ freq: 523.25, endFreq: 1046.5, type: "triangle", gain: 0.085, dur: 0.18 });
+  }
+
+  playFrostGust() {
+    this.tone({ freq: 1120, endFreq: 540, type: "sine", gain: 0.085, dur: 0.28 });
+    this.tone({ freq: 820, endFreq: 420, type: "triangle", gain: 0.06, dur: 0.22, delay: 0.05 });
+  }
+
+  playBoingHop() {
+    this.tone({ freq: 210, endFreq: 880, type: "sine", gain: 0.11, dur: 0.24 });
+    this.tone({ freq: 340, endFreq: 1040, type: "triangle", gain: 0.07, dur: 0.18, delay: 0.05 });
+  }
 }
 
 export const soundFX = new RunnerSoundFX();

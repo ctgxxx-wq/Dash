@@ -13,6 +13,7 @@ interface UpgradeSocket {
 }
 import { verifyWebSocketOrigin } from "./security";
 import type {
+  ClassroomRoundState,
   MultiplayerAnim,
   MultiplayerAppearance,
   MultiplayerEmoteKind,
@@ -21,6 +22,7 @@ import type {
   MultiplayerPose,
   MultiplayerServerMessage,
   MultiplayerSocketAttachment,
+  SpectatorPowerKind,
 } from "./types";
 
 const MP_MAX_WS_BYTES = 2048;
@@ -31,6 +33,8 @@ const MP_MAX_POSES_PER_WINDOW = 26;
 const MP_MIN_PROFILE_INTERVAL_MS = 200;
 const MP_MIN_EMOTE_INTERVAL_MS = 250;
 const MP_MIN_SLAP_INTERVAL_MS = 1_100;
+const MP_MIN_POWER_CAST_INTERVAL_MS = 2_000;
+const MP_HAZARD_TARGET_COOLDOWN_MS = 6_000;
 
 const MP_VALID_ANIMS = new Set<MultiplayerAnim>([
   "idle",
@@ -43,6 +47,7 @@ const MP_VALID_ANIMS = new Set<MultiplayerAnim>([
   "tumble",
 ]);
 const MP_VALID_EMOTES = new Set<MultiplayerEmoteKind>(["wave", "jump", "cheer"]);
+const MP_VALID_POWERS = new Set<SpectatorPowerKind>(["boost", "shield", "frost", "boing"]);
 const MP_RIDE_ID_RE = /^[a-zA-Z0-9_#-]+$/;
 const MP_ROOM_ID_RE = /^[a-zA-Z0-9_-]+$/;
 const MP_ROOM_CODE_RE = /^[A-Z0-9_-]{2,16}$/;
@@ -237,6 +242,8 @@ interface ClientSession {
   lastProfileMs: number;
   lastEmoteMs: number;
   lastSlapMs: number;
+  lastPowerCastMs: number;
+  lastHazardReceivedMs: number;
   lastPollMs: number;
 }
 
@@ -252,9 +259,14 @@ export class MultiplayerHub {
   private wsToSessionId = new Map<NodeWebSocket, string>();
   private cleanupTimer: ReturnType<typeof setInterval>;
   private isSlapEnabledFn: (roomCode: string) => boolean;
+  private getRoomRoundStateFn: (roomCode: string) => ClassroomRoundState | null;
 
-  constructor(options?: { isSlapEnabled?: (roomCode: string) => boolean }) {
+  constructor(options?: {
+    isSlapEnabled?: (roomCode: string) => boolean;
+    getRoomRoundState?: (roomCode: string) => ClassroomRoundState | null;
+  }) {
     this.isSlapEnabledFn = options?.isSlapEnabled ?? (() => true);
+    this.getRoomRoundStateFn = options?.getRoomRoundState ?? (() => null);
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MP_MAX_WS_BYTES * 2 });
 
     this.wss.on("connection", (ws: NodeWebSocket) => {
@@ -432,6 +444,8 @@ export class MultiplayerHub {
       lastProfileMs: 0,
       lastEmoteMs: 0,
       lastSlapMs: 0,
+      lastPowerCastMs: 0,
+      lastHazardReceivedMs: 0,
       lastPollMs: now,
     };
     this.sessions.set(sessionId, session);
@@ -552,12 +566,15 @@ export class MultiplayerHub {
     const peers = this.collectLocalPeers(now, session.sessionId, nextRoomCode);
     const onlineCount = peers.length + 1;
     const slapEnabled = this.isSlapEnabledFn(nextRoomCode);
+    const round = this.getRoomRoundStateFn(nextRoomCode);
     const welcome: MultiplayerServerMessage = {
       type: "mp_welcome",
       selfId: session.state.id,
       onlineCount,
       slapEnabled,
       players: peers,
+      round,
+      serverNow: now,
     };
     this.deliverToSession(session, welcome);
     this.broadcastLocalExcept(session.sessionId, nextRoomCode, {
@@ -755,6 +772,57 @@ export class MultiplayerHub {
         ax,
         ay,
         az,
+      });
+      return;
+    }
+
+    if (t === "power_cast") {
+      if (!session.state.joined) return;
+      if (
+        typeof rawEvent.powerKind !== "string" ||
+        !MP_VALID_POWERS.has(rawEvent.powerKind as SpectatorPowerKind)
+      ) {
+        return;
+      }
+      const powerKind = rawEvent.powerKind as SpectatorPowerKind;
+      const targetId =
+        typeof rawEvent.targetId === "string"
+          ? stripMpControlChars(rawEvent.targetId).trim().slice(0, 32)
+          : "";
+      if (!targetId || targetId === session.state.id) return;
+
+      if (now - session.lastPowerCastMs < MP_MIN_POWER_CAST_INTERVAL_MS) return;
+
+      const roomCode = session.state.roomCode || "PUBLIC";
+      let targetSession: ClientSession | null = null;
+      for (const peer of this.sessions.values()) {
+        if (!peer.state.joined) continue;
+        if ((peer.state.roomCode || "PUBLIC") !== roomCode) continue;
+        if (peer.state.id !== targetId) continue;
+        if (now - peer.state.lastSeenAt > MP_STALE_TIMEOUT_MS) continue;
+        targetSession = peer;
+        break;
+      }
+      if (!targetSession) return;
+
+      const isHazard = powerKind === "frost" || powerKind === "boing";
+      if (isHazard && now - targetSession.lastHazardReceivedMs < MP_HAZARD_TARGET_COOLDOWN_MS) {
+        return;
+      }
+
+      session.lastPowerCastMs = now;
+      session.state.lastSeenAt = now;
+      if (isHazard) {
+        targetSession.lastHazardReceivedMs = now;
+      }
+
+      this.broadcastLocalAll(roomCode, {
+        type: "mp_power_effect",
+        senderId: session.state.id,
+        senderName: session.state.name || "Runner",
+        targetId: targetSession.state.id,
+        targetName: targetSession.state.name || "Runner",
+        powerKind,
       });
     }
   }

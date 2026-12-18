@@ -33,6 +33,7 @@ export interface GrammarStationSpec {
   x: number;
   z: number;
   passingScore: number;
+  isHardcore?: boolean;
   tasks: GrammarTask[];
 }
 
@@ -65,6 +66,7 @@ export interface PublicGrammarStation {
   x: number;
   z: number;
   passingScore: number;
+  isHardcore?: boolean;
   tasks: PublicGrammarTask[];
 }
 
@@ -701,6 +703,111 @@ export const GERMAN_GRAMMAR_STATIONS: GrammarStationSpec[] = [
       },
     ],
   },
+  {
+    id: "lvl-7-meister-hardcore",
+    level: 7,
+    title: "Meister-Gauntlet",
+    placeName: "Obsidian Caldera",
+    topicDe: "Hardcore-Mix: Fälle, Perfekt & Nebensätze",
+    topicEn: "Hardcore Mix: Cases, Past & Clauses",
+    accentColor: "#f97316",
+    x: 0.0,
+    z: 62.0,
+    passingScore: 7,
+    isHardcore: true,
+    tasks: [
+      {
+        id: "l7-t1",
+        kind: "choice",
+        promptDe: "Trotz ___ starken Windes balanciert Mira sicher über den Balken.",
+        promptHint: "Wechsel/Fälle: 'mit' vs. 'trotz' (Genitiv maskulin: der Wind -> des Windes)",
+        options: ["des", "dem", "den", "der"],
+        correctAnswer: "des",
+        explanation: "'trotz' takes the genitive case: der Wind -> trotz des starken Windes.",
+      },
+      {
+        id: "l7-t2",
+        kind: "choice",
+        promptDe: "Wir legen das Seil auf ___ schmalen Stein vor dem Laser.",
+        promptHint: "Wechselpräposition 'auf' + Richtung (Wohin?) -> Akkusativ maskulin",
+        options: ["der", "dem", "den", "des"],
+        correctAnswer: "den",
+        explanation: "'legen' indicates movement/direction (Wohin?) -> accusative masculine: auf den schmalen Stein.",
+      },
+      {
+        id: "l7-t3",
+        kind: "choice",
+        promptDe: "Die goldene Krone liegt sicher auf ___ höchsten Turm.",
+        promptHint: "Wechselpräposition 'auf' + Ort (Wo?) -> Dativ maskulin",
+        options: ["den", "dem", "der", "des"],
+        correctAnswer: "dem",
+        explanation: "'liegen' indicates a static location (Wo?) -> dative masculine: auf dem höchsten Turm.",
+      },
+      {
+        id: "l7-t4",
+        kind: "choice",
+        promptDe: "Nachdem alle gestartet ___, sprintet das ganze Team los.",
+        promptHint: "'starten' mit Ortswechsel/Beginn -> Perfekt mit 'sein' (Plural) am Ende!",
+        options: ["haben", "sind", "seid", "waren"],
+        correctAnswer: "sind",
+        explanation: "With 'alle' (plural) and 'starten' in Perfekt, use 'sind' at the end of the 'nachdem' clause.",
+      },
+      {
+        id: "l7-t5",
+        kind: "choice",
+        promptDe: "Der Trainer hilft ___ schnellen Läuferinnen vor dem Finale.",
+        promptHint: "'helfen' verlangt Dativ Plural (die Läuferinnen -> den Läuferinnen)",
+        options: ["die", "der", "dem", "den"],
+        correctAnswer: "den",
+        explanation: "'helfen' always takes dative; dative plural article is 'den' -> den schnellen Läuferinnen.",
+      },
+      {
+        id: "l7-t6",
+        kind: "choice",
+        promptDe: "Er hat das schwierige Rätsel in drei Sekunden ___.",
+        promptHint: "Partizip II von 'entschärfen' (untrennbare Vorsilbe ent-)",
+        options: ["geentschärft", "entschärft", "entschärfen", "entscharft"],
+        correctAnswer: "entschärft",
+        explanation: "Verbs with inseparable prefix 'ent-' never take 'ge-' -> entschärft.",
+      },
+      {
+        id: "l7-t7",
+        kind: "choice",
+        promptDe: "Ich frage mich, ___ wir diesen Hardcore-Parcours schaffen.",
+        promptHint: "Indirekte Ja/Nein-Frage -> Konjunktion 'ob'",
+        options: ["dass", "weil", "ob", "denn"],
+        correctAnswer: "ob",
+        explanation: "'ob' (whether/if) introduces an indirect yes/no question with the verb at the end.",
+      },
+      {
+        id: "l7-t8",
+        kind: "choice",
+        promptDe: "___ du über die Laser springst, achte auf das richtige Timing!",
+        promptHint: "Zeitlicher Nebensatz ('before') mit Verb am Ende",
+        options: ["Bevor", "Denn", "Aber", "Sondern"],
+        correctAnswer: "Bevor",
+        explanation: "'Bevor' (before) is a subordinating conjunction that sends the verb ('springst') to the end.",
+      },
+      {
+        id: "l7-t9",
+        kind: "word_order",
+        promptDe: "Ordne den Nebensatz mit 'obwohl' (Verb ans Ende!):",
+        promptHint: "obwohl + Subjekt + Objekt/Adjektiv + konjugiertes Verb.",
+        tiles: ["schmal", "obwohl", "der", "sehr", "Balken", "ist."],
+        correctOrder: ["obwohl", "der", "Balken", "sehr", "schmal", "ist."],
+        explanation: "After 'obwohl', the conjugated verb ('ist.') moves to the very end of the clause.",
+      },
+      {
+        id: "l7-t10",
+        kind: "word_order",
+        promptDe: "Ordne den Final-Satz im Perfekt (Satzklammer!):",
+        promptHint: "Subjekt + Hilfsverb (Pos. 2) + Objekt + Partizip II (Ende).",
+        tiles: ["gemeistert.", "Wir", "den", "haben", "Gauntlet", "schweren"],
+        correctOrder: ["Wir", "haben", "den", "schweren", "Gauntlet", "gemeistert."],
+        explanation: "Main clause Perfekt: 'Wir' + 'haben' (Pos. 2) + accusative object + 'gemeistert.' at the end.",
+      },
+    ],
+  },
 ];
 
 export const VOCAB_ORBS_BY_LEVEL: Record<number, VocabOrbSpec[]> = {
@@ -842,6 +949,29 @@ export const VOCAB_ORBS_BY_LEVEL: Record<number, VocabOrbSpec[]> = {
       tipEn: "'obwohl' expresses contrast and also pushes the verb to the end.",
     },
   ],
+  7: [
+    {
+      id: "vo-l7-1",
+      termDe: "Wohin? (Akk.) vs. Wo? (Dat.)",
+      meaningEn: "Direction (Accusative) vs. Location (Dative)",
+      tipDe: "Wechselpräpositionen (auf, in, an): Bewegung/Wohin → Akkusativ (den); Ort/Wo → Dativ (dem)!",
+      tipEn: "Two-way prepositions: Movement/Wohin → Accusative (den); Static/Wo → Dative (dem)!",
+    },
+    {
+      id: "vo-l7-2",
+      termDe: "ob · bevor · nachdem → Verb Ende",
+      meaningEn: "Advanced subordinate conjunctions",
+      tipDe: "Profi-Regel: Auch ‚ob‘, ‚bevor‘ und ‚nachdem‘ schicken das konjugierte Verb ans Satzende.",
+      tipEn: "Pro rule: 'ob', 'bevor', and 'nachdem' also kick the conjugated verb to the very end.",
+    },
+    {
+      id: "vo-l7-3",
+      termDe: "ent- / ver- / be- → kein ‚ge-‘",
+      meaningEn: "Inseparable prefixes skip 'ge-'",
+      tipDe: "Perfekt-Trick: Verben mit ent-, ver-, be-, er- bilden Partizip II OHNE ‚ge-‘ (entschärft).",
+      tipEn: "Perfekt trick: Verbs starting with ent-, ver-, be-, er- never add 'ge-' (entschärft).",
+    },
+  ],
 };
 
 const TASK_DE_META: Record<string, { hintDe: string; explanationDe: string }> = {
@@ -910,6 +1040,17 @@ const TASK_DE_META: Record<string, { hintDe: string; explanationDe: string }> = 
   "l6-t8": { hintDe: "Gegensatz + Verb am Ende (‚scheinen‘).", explanationDe: "‚die Sonne‘ ist 3. Person Singular → obwohl die Sonne heute scheint." },
   "l6-t9": { hintDe: "weil + Subjekt + ... + Verb am Ende.", explanationDe: "Nach ‚weil‘ wandert das konjugierte Verb (‚habe.‘) ganz ans Ende!" },
   "l6-t10": { hintDe: "dass + Subjekt + Objekt/Adjektiv + konjugiertes Verb.", explanationDe: "Nach ‚dass‘ rückt das konjugierte Verb (‚spielt.‘) an das Ende des Nebensatzes." },
+
+  "l7-t1": { hintDe: "Präposition ‚trotz‘ steht mit Genitiv (der Wind → des Windes).", explanationDe: "Nach ‚trotz‘ steht im Standarddeutschen der Genitiv: der Wind → trotz des starken Windes." },
+  "l7-t2": { hintDe: "‚legen‘ fragt ‚Wohin?‘ → Wechselpräposition ‚auf‘ mit Akkusativ.", explanationDe: "Bei Richtung (Wohin legen?) steht nach ‚auf‘ der Akkusativ maskulin → auf den schmalen Stein." },
+  "l7-t3": { hintDe: "‚liegen‘ fragt ‚Wo?‘ → Wechselpräposition ‚auf‘ mit Dativ.", explanationDe: "Bei einem festen Ort (Wo liegt die Krone?) verlangt ‚auf‘ den Dativ → auf dem höchsten Turm." },
+  "l7-t4": { hintDe: "‚starten‘ im Perfekt (Plural ‚alle‘) am Ende des Nebensatzes.", explanationDe: "Bei ‚alle‘ (Plural) und ‚starten‘ steht ‚sind‘ am Ende des nachdem-Satzes." },
+  "l7-t5": { hintDe: "‚helfen‘ verlangt immer den Dativ (Plural: die Läuferinnen).", explanationDe: "Im Dativ Plural heißt der Artikel ‚den‘ → hilft den schnellen Läuferinnen." },
+  "l7-t6": { hintDe: "Partizip II von ‚entschärfen‘ (untrennbares Präfix ent-).", explanationDe: "Verben mit der untrennbaren Vorsilbe ent- bekommen KEIN ge- → entschärft." },
+  "l7-t7": { hintDe: "Indirekte Ja/Nein-Frage nach ‚Ich frage mich, ...‘.", explanationDe: "‚ob‘ leitet eine indirekte Ja/Nein-Frage ein und schiebt das Verb ans Ende." },
+  "l7-t8": { hintDe: "Zeitlicher Nebensatz (‚bevor‘) mit Verb am Ende.", explanationDe: "‚Bevor‘ ist eine unterordnende Konjunktion → das Verb ‚springst‘ steht am Satzende." },
+  "l7-t9": { hintDe: "obwohl + Subjekt + ... + Verb am Ende.", explanationDe: "Nach ‚obwohl‘ wandert das konjugierte Verb (‚ist.‘) ganz ans Ende!" },
+  "l7-t10": { hintDe: "Subjekt + Hilfsverb (Pos. 2) + Akkusativobjekt + Partizip II (Ende).", explanationDe: "Satzklammer im Perfekt: ‚Wir haben den schweren Gauntlet gemeistert.‘" },
 };
 
 export const TOTAL_GRAMMAR_LEVELS = GERMAN_GRAMMAR_STATIONS.length;
@@ -930,6 +1071,7 @@ export function getPublicStations(): PublicGrammarStation[] {
     x: st.x,
     z: st.z,
     passingScore: st.passingScore,
+    isHardcore: Boolean(st.isHardcore),
     tasks: st.tasks.map((task) => {
       const hintDe = TASK_DE_META[task.id]?.hintDe || task.promptHint;
       return task.kind === "choice"

@@ -1,18 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  LEVEL_DIFFICULTY_PROFILES,
   buildRunnerCourse,
   evaluateChoiceWallCollisions,
   evaluateCourseGates,
   evaluateEnemyCollisions,
   evaluateObstacleCollisions,
+  evaluateSolidBlockCollisions,
   evaluateWallCollisions,
   evaluateWordSwitchStep,
   getActiveClimbZone,
   getEnemyStateAt,
+  getLaserTrapStateAt,
   getPistonStateAt,
   getPlatformTransformAt,
   getSeesawAngle,
+  getSpikeTrapStateAt,
   sampleCourseSurfaceAt,
   sampleCourseTrackProgress,
 } from "./runner_course";
@@ -26,15 +30,17 @@ import { checkMathQuizAnswer, generateMathQuizQuestion } from "./math_quiz";
 import { encodeQrMatrix, renderQrSvg } from "./qr_svg";
 import {
   GERMAN_GRAMMAR_STATIONS,
+  TOTAL_GRAMMAR_LEVELS,
   VOCAB_ORBS_BY_LEVEL,
   evaluateTaskAnswer,
   getPublicStations,
 } from "./german_curriculum";
 
-test("all 6 winding courses build 10 gates, turns, ramps, jump pads, crumbling stones, and Crash-style enemies", () => {
-  assert.equal(GERMAN_GRAMMAR_STATIONS.length, 6);
+test("all 7 winding courses build 10 gates, turns, ramps, jump pads, crumbling stones, and Crash-style enemies", () => {
+  assert.equal(TOTAL_GRAMMAR_LEVELS, 7);
+  assert.equal(GERMAN_GRAMMAR_STATIONS.length, 7);
 
-  for (let lvl = 1; lvl <= 6; lvl++) {
+  for (let lvl = 1; lvl <= 7; lvl++) {
     const station = GERMAN_GRAMMAR_STATIONS.find((s) => s.level === lvl);
     assert.ok(station && station.tasks.length >= 10, `Curriculum level ${lvl} must have >= 10 tasks`);
 
@@ -126,10 +132,15 @@ test("all 6 winding courses build 10 gates, turns, ramps, jump pads, crumbling s
     );
     assert.ok(finSurf, `Level ${lvl} finish podium must rest on platform`);
 
-    // Level must include >= 5 10s countdown TNT crates and Vocab & Tip orbs resting on solid platforms
+    // Level must include >= 5 escalating countdown TNT crates and Vocab & Tip orbs resting on solid platforms
     assert.ok(course.tntCrates.length >= 5, `Level ${lvl} must include >= 5 TNT crates`);
+    const expectedTntSec = LEVEL_DIFFICULTY_PROFILES[lvl].tntCountdownSec;
     for (const crate of course.tntCrates) {
-      assert.equal(crate.countdownSec, 10, `TNT crate ${crate.id} must have 10s countdown`);
+      assert.equal(
+        crate.countdownSec,
+        expectedTntSec,
+        `Level ${lvl} TNT crate ${crate.id} must have ${expectedTntSec}s countdown`,
+      );
       const crateSurf = sampleCourseSurfaceAt(course, crate.x, crate.y, crate.z, 0.35, 0);
       assert.ok(crateSurf, `Level ${lvl} TNT crate ${crate.id} must rest on solid platform`);
     }
@@ -338,7 +349,7 @@ test("ClassroomHub host can toggle slapEnabled setting with valid hostToken", ()
 });
 
 test("Math quiz generator produces 4 distinct options, German hintDe, and verifiable correct answer", () => {
-  for (let lvl = 1; lvl <= 6; lvl++) {
+  for (let lvl = 1; lvl <= 7; lvl++) {
     const q = generateMathQuizQuestion(lvl);
     assert.ok(q.prompt.includes("= ?"));
     assert.equal(q.options.length, 4);
@@ -351,9 +362,9 @@ test("Math quiz generator produces 4 distinct options, German hintDe, and verifi
   }
 });
 
-test("Public grammar stations and answer checks expose German hints and explanations for all 60 tasks", () => {
+test("Public grammar stations and answer checks expose German hints and explanations for all 70 tasks", () => {
   const pub = getPublicStations();
-  assert.equal(pub.length, 6);
+  assert.equal(pub.length, 7);
   for (const st of pub) {
     assert.ok((VOCAB_ORBS_BY_LEVEL[st.level] || []).length >= 3);
     assert.equal(st.tasks.length, 10);
@@ -452,7 +463,7 @@ test("20-player wide courses include seesaws, conveyor belts, ice slides, hex ti
 });
 
 test("SAMR Modification M: Choice Walls shatter on right panel and bounce on wrong panel; Sentence Bridges unlock Gate 10 progressively", () => {
-  for (let lvl = 1; lvl <= 6; lvl++) {
+  for (let lvl = 1; lvl <= 7; lvl++) {
     const course = buildRunnerCourse(lvl);
     assert.equal(course.choiceWalls.length, 3, `Level ${lvl} must have 3 in-world Choice Walls (gates 2, 5, 8)`);
     assert.equal(course.wordSwitches.length, 1, `Level ${lvl} must have 1 in-world Sentence Bridge before Gate 10`);
@@ -890,5 +901,370 @@ test("classroom login tokens and HttpOnly signed session cookies resist imperson
   });
   assert.equal(verifyClassroomSessionCookie(tamperedReq, env), null);
 });
+
+test("escalating difficulty across Levels 1–7 narrows balance beams, tightens TNT timers, and adds spikes, lasers, and Hardcore dual climb towers", () => {
+  const station7 = GERMAN_GRAMMAR_STATIONS.find((s) => s.level === 7);
+  assert.ok(station7 && station7.isHardcore === true, "Level 7 must be marked as Hardcore");
+
+  for (let lvl = 1; lvl <= 6; lvl++) {
+    const cur = LEVEL_DIFFICULTY_PROFILES[lvl];
+    const next = LEVEL_DIFFICULTY_PROFILES[lvl + 1];
+    assert.ok(next.beamWidth < cur.beamWidth, `Level ${lvl + 1} balance beam must be narrower than Level ${lvl}`);
+    assert.ok(next.speedScale > cur.speedScale, `Level ${lvl + 1} speedScale must exceed Level ${lvl}`);
+    assert.ok(next.tntCountdownSec < cur.tntCountdownSec, `Level ${lvl + 1} TNT countdown must tighten vs Level ${lvl}`);
+  }
+  assert.equal(LEVEL_DIFFICULTY_PROFILES[1].tntCountdownSec, 10);
+  assert.equal(LEVEL_DIFFICULTY_PROFILES[7].tntCountdownSec, 6);
+
+  for (let lvl = 1; lvl <= 7; lvl++) {
+    const course = buildRunnerCourse(lvl);
+    const beams = course.platforms.filter((p) => p.kind === "balance_beam");
+    assert.ok(beams.length >= 1, `Level ${lvl} must include at least one balance beam`);
+    if (lvl >= 2) {
+      assert.ok(
+        course.obstacles.some((o) => o.kind === "spike_trap"),
+        `Level ${lvl} must include spike floor traps`,
+      );
+    }
+    if (lvl >= 3) {
+      assert.ok(
+        course.obstacles.some((o) => o.kind === "laser_trap"),
+        `Level ${lvl} must include laser traps`,
+      );
+    }
+  }
+
+  const c7 = buildRunnerCourse(7);
+  assert.ok(c7.climbZones.length >= 2, "Level 7 Hardcore must include 2 vertical 2D climb towers");
+});
+
+test("telegraphed spike floor traps and pulsing/sweeping laser traps evaluate active hazards cleanly", () => {
+  const c3 = buildRunnerCourse(3);
+  const spike = c3.obstacles.find((o) => o.kind === "spike_trap");
+  assert.ok(spike, "Level 3 must include a spike_trap");
+
+  const periodS = spike.cyclePeriod ?? 3.4;
+  const phaseS = spike.phase ?? 0;
+  // Choose time inside active window: cycleT = 0.25
+  const tSpikeActive = 0.25 - phaseS + periodS * 4;
+  const stActive = getSpikeTrapStateAt(spike, tSpikeActive);
+  assert.equal(stActive.state, "active");
+  assert.ok(stActive.extension > 0.25);
+
+  const spikeHit = evaluateObstacleCollisions(c3, spike.x, spike.y + 0.1, spike.z, 0.38, 1.7, tSpikeActive);
+  assert.equal(spikeHit?.kind, "spike_trap");
+  assert.equal(spikeHit?.isHazard, true);
+
+  // Choose time in idle window: just past activeDur + 0.1
+  const tSpikeIdle = (spike.activeDuration ?? 1.0) + 0.25 - phaseS + periodS * 4;
+  const stIdle = getSpikeTrapStateAt(spike, tSpikeIdle);
+  assert.equal(stIdle.state, "idle");
+  const spikeMiss = evaluateObstacleCollisions(c3, spike.x, spike.y + 0.1, spike.z, 0.38, 1.7, tSpikeIdle);
+  assert.notEqual(spikeMiss?.kind, "spike_trap");
+
+  const laser = c3.obstacles.find((o) => o.kind === "laser_trap");
+  assert.ok(laser, "Level 3 must include a laser_trap");
+  const periodL = laser.cyclePeriod ?? 3.2;
+  const phaseL = laser.phase ?? 0;
+  const tLaserActive = 0.2 - phaseL + periodL * 4;
+  const lState = getLaserTrapStateAt(laser, tLaserActive);
+  assert.equal(lState.active, true);
+
+  const yaw = laser.yaw || 0;
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const beamX = laser.x + fx * lState.beamOffsetFwd;
+  const beamZ = laser.z + fz * lState.beamOffsetFwd;
+  const laserHit = evaluateObstacleCollisions(c3, beamX, lState.beamY - 0.5, beamZ, 0.38, 1.7, tLaserActive);
+  assert.equal(laserHit?.kind, "laser_trap");
+  assert.equal(laserHit?.isHazard, true);
+});
+
+test("2D climb tower evaluateSolidBlockCollisions prevents wall & platform phase-through, allows wall-top landing, and bonks ceilings", () => {
+  const c1 = buildRunnerCourse(1);
+  const cz = c1.climbZones[0];
+  assert.ok(cz, "Level 1 must include a 2D climb zone");
+
+  // 1. Solid horizontal block on chimney wall
+  const jumpWall = c1.walls.find((w) => w.wallJump);
+  assert.ok(jumpWall, "2D tower must include wall-jump wall");
+  const wallHit = evaluateSolidBlockCollisions(
+    c1,
+    jumpWall.x,
+    jumpWall.y + 1.4,
+    jumpWall.z,
+    0,
+    0.4,
+    1.7,
+    0,
+    cz,
+  );
+  assert.equal(wallHit.collided, true);
+  assert.equal(wallHit.hitWall?.id, jumpWall.id);
+  assert.equal(wallHit.canWallJump, true);
+  assert.ok(Math.hypot(wallHit.resolvedX - jumpWall.x, wallHit.resolvedZ - jumpWall.z) > 0.3);
+
+  // 2. Wall top is walkable via sampleCourseSurfaceAt
+  const wallTopY = jumpWall.y + jumpWall.height;
+  const wallTopSurf = sampleCourseSurfaceAt(c1, jumpWall.x, wallTopY + 0.05, jumpWall.z, 0.38, 0);
+  assert.ok(wallTopSurf, "Player can stand cleanly on top of climb wall");
+  assert.ok(Math.abs(wallTopSurf.surfaceY - wallTopY) < 0.05);
+
+  // 3. Elevated platform inside 2D climb zone blocks side entry and bonks player head from underside
+  const czFx = -Math.sin(cz.yaw || 0);
+  const czFz = -Math.cos(cz.yaw || 0);
+  const elevatedPlat = c1.platforms.find((p) => {
+    if (p.kind !== "static") return false;
+    if (p.y < cz.yBase + 2.0 || p.y > cz.yTop - 1.5) return false;
+    const dx = p.x - cz.x;
+    const dz = p.z - cz.z;
+    const along = dx * czFx + dz * czFz;
+    return Math.abs(along) <= cz.length * 0.48;
+  });
+  assert.ok(elevatedPlat, "Must locate an elevated solid platform inside 2D climb zone");
+
+  const platThick = elevatedPlat.thickness ?? 0.9;
+  const platSideHit = evaluateSolidBlockCollisions(
+    c1,
+    elevatedPlat.x,
+    elevatedPlat.y - platThick * 0.5 - 0.5,
+    elevatedPlat.z,
+    0,
+    0.4,
+    1.7,
+    0,
+    cz,
+  );
+  assert.equal(platSideHit.collided, true, "Side collision against elevated 2D platform must block phase-through");
+  assert.equal(platSideHit.hitPlatform?.id, elevatedPlat.id);
+
+  // Rising into platform underside triggers ceiling head-bonk
+  const undersideY = elevatedPlat.y - platThick;
+  const ceilingHit = evaluateSolidBlockCollisions(
+    c1,
+    elevatedPlat.x,
+    undersideY - 1.55,
+    elevatedPlat.z,
+    7.5,
+    0.4,
+    1.7,
+    0,
+    cz,
+  );
+  assert.equal(ceilingHit.collided, true);
+  assert.equal(ceilingHit.hitCeiling, true, "Jumping into platform underside must register ceiling bonk");
+  assert.ok(ceilingHit.resolvedY <= undersideY - 1.7 + 0.02);
+});
+
+test("ClassroomHub synchronized round lifecycle, early-finisher podium, lounge bonus, Hardcore bypass, and MultiplayerHub power_cast hazard cooldown", async () => {
+  const roomEvents: Array<{ code: string; payload: unknown }> = [];
+  const hub = new ClassroomHub({
+    onRoomEvent: (code, payload) => roomEvents.push({ code, payload }),
+  });
+
+  try {
+    const created = hub.createRoom("Synchro 5A", { slapEnabled: false, durationSec: 420, roundLevel: 1 });
+    const code = created.room.code;
+    assert.equal(created.room.round.phase, "lobby");
+    assert.equal(created.room.round.durationSec, 420);
+
+    const sA = hub.joinStudent(code, { name: "Clara", color: "#ef4444" });
+    const sB = hub.joinStudent(code, { name: "Jonas", color: "#3b82f6" });
+    assert.equal(sA.ok, true);
+    assert.equal(sB.ok, true);
+    if (!sA.ok || !sB.ok) return;
+
+    // Host configures round duration and level
+    const cfgRes = hub.updateRoundConfig(code, created.hostToken, { durationSec: 300, roundLevel: 7 });
+    assert.equal(cfgRes.ok, true);
+    if (cfgRes.ok) {
+      assert.equal(cfgRes.room.round.durationSec, 300);
+      assert.equal(cfgRes.room.round.roundLevel, 7);
+    }
+
+    // Start round with short 60ms countdown so test observes countdown -> running transition
+    const startRes = hub.startRound(code, created.hostToken, { countdownMs: 60 });
+    assert.equal(startRes.ok, true);
+    if (startRes.ok) {
+      assert.equal(startRes.room.round.phase, "countdown");
+      assert.equal(startRes.room.round.roundNumber, 1);
+    }
+
+    await new Promise((r) => setTimeout(r, 110));
+    const runningRound = hub.getRoundState(code);
+    assert.equal(runningRound?.phase, "running");
+
+    // Hardcore Level 7 submission is permitted even for Level 1 student
+    const st7 = GERMAN_GRAMMAR_STATIONS.find((s) => s.level === 7)!;
+    const ans7: Record<string, unknown> = {};
+    for (const task of st7.tasks) {
+      ans7[task.id] = task.kind === "choice" ? task.correctAnswer : task.correctOrder;
+    }
+    const hcSub = hub.submitStationAttempt(code, {
+      studentId: sA.student.id,
+      studentToken: sA.studentToken,
+      stationId: st7.id,
+      answers: ans7,
+    });
+    assert.equal(hcSub.ok, true, "Level 7 Hardcore submission must bypass sequential level lock");
+
+    // Early finisher records rank 1 and earns lounge bonus
+    const finA = hub.recordRoundFinish(code, {
+      studentId: sA.student.id,
+      studentToken: sA.studentToken,
+      elapsedSec: 94.5,
+      stars: 3,
+    });
+    assert.equal(finA.ok, true);
+    if (finA.ok) {
+      assert.equal(finA.finisher.rank, 1);
+      assert.equal(finA.finisher.stars, 3);
+    }
+
+    const bonusA = hub.addLoungeBonus(code, {
+      studentId: sA.student.id,
+      studentToken: sA.studentToken,
+      points: 20,
+    });
+    assert.equal(bonusA.ok, true);
+    if (bonusA.ok) {
+      assert.equal(bonusA.student.loungeBonus, 20);
+      assert.equal(bonusA.room.round.finishers[0]?.loungeBonus, 20);
+    }
+
+    // End round & return to lobby
+    const endRes = hub.endRound(code, created.hostToken);
+    assert.equal(endRes.ok, true);
+    if (endRes.ok) assert.equal(endRes.room.round.phase, "ended");
+
+    const resetRes = hub.resetToLobby(code, created.hostToken);
+    assert.equal(resetRes.ok, true);
+    if (resetRes.ok) {
+      assert.equal(resetRes.room.round.phase, "lobby");
+      assert.equal(resetRes.room.round.finishers.length, 0);
+    }
+
+    assert.ok(
+      roomEvents.some((ev) => (ev.payload as { type?: string })?.type === "mp_round_state"),
+      "ClassroomHub must broadcast mp_round_state transitions",
+    );
+
+    // MultiplayerHub power_cast broadcast & 6s per-target hazard cooldown
+    const mpHub = new MultiplayerHub({
+      isSlapEnabled: () => false,
+      getRoomRoundState: (c) => hub.getRoundState(c),
+    });
+    try {
+      const join1 = mpHub.handleHttpSync({
+        events: [
+          {
+            t: "hello",
+            name: "Clara",
+            roomCode: code,
+            level: 7,
+            mode: "walk",
+            x: 0,
+            y: 1,
+            z: 0,
+            yaw: 0,
+            pitch: 0,
+            vx: 0,
+            vz: 0,
+            anim: "idle",
+            ride: null,
+            seat: 0,
+            room: null,
+          },
+        ],
+      });
+      const w1 = join1.messages.find((m) => (m as { type?: string }).type === "mp_welcome") as
+        | { selfId: string; round?: { phase: string } }
+        | undefined;
+      assert.ok(w1 && w1.round?.phase === "lobby", "mp_welcome must attach current classroom round state");
+
+      const join2 = mpHub.handleHttpSync({
+        events: [
+          {
+            t: "hello",
+            name: "Jonas",
+            roomCode: code,
+            level: 7,
+            mode: "walk",
+            x: 2,
+            y: 1,
+            z: -10,
+            yaw: 0,
+            pitch: 0,
+            vx: 0,
+            vz: 0,
+            anim: "run",
+            ride: null,
+            seat: 0,
+            room: null,
+          },
+        ],
+      });
+      const w2 = join2.messages.find((m) => (m as { type?: string }).type === "mp_welcome") as
+        | { selfId: string }
+        | undefined;
+      assert.ok(w2);
+
+      // Clara casts frost on Jonas -> succeeds & broadcasts mp_power_effect
+      const cast1 = mpHub.handleHttpSync({
+        sessionId: join1.sessionId,
+        events: [{ t: "power_cast", powerKind: "frost", targetId: w2.selfId }],
+      });
+      const fx1 = cast1.messages.find((m) => (m as { type?: string }).type === "mp_power_effect") as
+        | { powerKind: string; targetId: string }
+        | undefined;
+      assert.ok(fx1 && fx1.powerKind === "frost" && fx1.targetId === w2.selfId);
+
+      // Third player tries to immediately cast boing on Jonas -> blocked by 6s per-target hazard cooldown
+      const join3 = mpHub.handleHttpSync({
+        events: [
+          {
+            t: "hello",
+            name: "Lea",
+            roomCode: code,
+            level: 7,
+            mode: "walk",
+            x: -2,
+            y: 1,
+            z: 0,
+            yaw: 0,
+            pitch: 0,
+            vx: 0,
+            vz: 0,
+            anim: "idle",
+            ride: null,
+            seat: 0,
+            room: null,
+          },
+        ],
+      });
+      const cast2 = mpHub.handleHttpSync({
+        sessionId: join3.sessionId,
+        events: [{ t: "power_cast", powerKind: "boing", targetId: w2.selfId }],
+      });
+      const fx2 = cast2.messages.find((m) => (m as { type?: string }).type === "mp_power_effect");
+      assert.equal(fx2, undefined, "Per-target 6s hazard cooldown must block back-to-back hazard spam");
+
+      // Helpful boost from Lea to Jonas is NOT blocked by hazard cooldown
+      const cast3 = mpHub.handleHttpSync({
+        sessionId: join3.sessionId,
+        events: [{ t: "power_cast", powerKind: "boost", targetId: w2.selfId }],
+      });
+      const fx3 = cast3.messages.find((m) => (m as { type?: string }).type === "mp_power_effect") as
+        | { powerKind: string; targetId: string }
+        | undefined;
+      assert.ok(fx3 && fx3.powerKind === "boost", "Helpful boosts bypass hazard cooldown");
+    } finally {
+      mpHub.dispose();
+    }
+  } finally {
+    hub.dispose();
+  }
+});
+
 
 
