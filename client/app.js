@@ -1312,6 +1312,8 @@ async function handleReachFinishCrown(runSummary) {
 
 // ---------------- Engine, Classroom & Avatar Initialization ----------------
 
+let mpClient = null;
+
 const engine = createRunnerEngine(worldCanvas, {
   onCourseLoaded(course) {
     if (hudLevelLabel && course) {
@@ -1322,6 +1324,10 @@ const engine = createRunnerEngine(worldCanvas, {
     }
     if (course?.gates) {
       buildGateHudElements(course);
+    }
+    if (mpClient) {
+      mpClient.sendProfile(engine.getLocalAppearance());
+      mpClient.forcePoseSync();
     }
   },
   onHudUpdate(info) {
@@ -1456,6 +1462,9 @@ const engine = createRunnerEngine(worldCanvas, {
       showToast(t("toastClimbExit"), 2000);
     }
   },
+  onMidCheckpoint() {
+    showToast(t("toastMidCheckpoint"), 1900);
+  },
   onCollectVocabOrb(orb) {
     showVocabBanner(orb);
   },
@@ -1485,7 +1494,10 @@ const characterBuilder = createCharacterBuilderController({
     engine.setLocalAppearance(app);
     syncAvatarSwatchDot(app);
     if (classroomCtrl.isJoinedPlayer() && app?.name) {
-      classroomCtrl.setStudentNameLocally(app.name);
+      void classroomCtrl.syncStudentProfile({
+        name: app.name,
+        ...(app.topColor ? { color: app.topColor } : {}),
+      });
     }
     mpClient?.sendProfile?.(app);
     if (pendingEnterRunAfterAvatar) {
@@ -1515,6 +1527,7 @@ const classroomCtrl = createClassroomController({
   classroomDialogEl: classroomDialog,
   grammarDialogEl: null,
   buildHeaders: buildVisitorHeaders,
+  getActiveLevel: () => selectedLevel,
   onShowToast: (msg) => showToast(msg),
   onFocusStation(stationId) {
     const st = stations.find((s) => s.id === stationId);
@@ -1569,7 +1582,7 @@ const classroomCtrl = createClassroomController({
   },
 });
 
-const mpClient = createMultiplayerClient({
+mpClient = createMultiplayerClient({
   multiplayerEnabled: true,
   getLocalPose: () => engine.getLocalMultiplayerPose(),
   getLocalProfile: () => engine.getLocalAppearance(),
