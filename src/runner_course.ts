@@ -890,7 +890,7 @@ class CourseBuilder {
    * then smoothly restores the 3D chase camera upon reaching the summit plaza.
    */
   public addVerticalClimbTower(riseTotal = 24.5): CoursePlatform {
-    const startLanding = this.addStraight(10.0, 21.0, { gapBefore: 1.4 });
+    const startLanding = this.addStraight(10.0, 21.0, { gapBefore: 0 });
     const { fx, fz } = forwardVec(this.yaw);
     const anchorX = this.x;
     const anchorZ = this.z;
