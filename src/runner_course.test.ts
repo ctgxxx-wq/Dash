@@ -10,13 +10,19 @@ import {
   evaluateSolidBlockCollisions,
   evaluateWallCollisions,
   evaluateWordSwitchStep,
+  findGrabbableVine,
   getActiveClimbZone,
+  getCrushingSlabStateAt,
+  getDartTrapStateAt,
   getEnemyStateAt,
+  getFlameJetStateAt,
+  getIcicleTrapStateAt,
   getLaserTrapStateAt,
   getPistonStateAt,
   getPlatformTransformAt,
   getSeesawAngle,
   getSpikeTrapStateAt,
+  getVineTipPositionAt,
   sampleCourseSurfaceAt,
   sampleCourseTrackProgress,
 } from "./runner_course";
@@ -35,6 +41,26 @@ import {
   evaluateTaskAnswer,
   getPublicStations,
 } from "./german_curriculum";
+import {
+  WORLDS,
+  WORLD_PROGRESS_STORAGE_KEY,
+  buildWorldCourseOptions,
+  createDefaultWorldProgress,
+  getBestTime,
+  getNextWorldLevel,
+  getWorldById,
+  getWorldLevel,
+  isWorldLevelUnlocked,
+  isWorldUnlocked,
+  loadWorldProgress,
+  recordWorldLevelClear,
+  saveWorldProgress,
+  SETSNA_SUPERMOTO_SKIN_ID,
+  loadUnlockedSkins,
+  saveUnlockedSkins,
+  verifyDebugPassword,
+  verifySkinUnlockCode,
+} from "../client/worlds.js";
 
 test("all 7 winding courses build 10 gates, turns, ramps, jump pads, crumbling stones, and Crash-style enemies", () => {
   assert.equal(TOTAL_GRAMMAR_LEVELS, 7);
@@ -577,11 +603,18 @@ test("giant icy seesaws match Three.js tilt sign, all 4 monster types appear, an
   assert.equal(insideCz?.id, cz.id);
   const fx = -Math.sin(cz.yaw || 0);
   const fz = -Math.cos(cz.yaw || 0);
+  const highJumpMidTower = getActiveClimbZone(
+    c1,
+    cz.x + fx * (cz.length * 0.2),
+    cz.yTop + 8.0,
+    cz.z + fz * (cz.length * 0.2),
+  );
+  assert.equal(highJumpMidTower?.id, cz.id, "High jump pad arcs above yTop must stay inside 2D climb zone");
   const atSummit = getActiveClimbZone(
     c1,
-    cz.x + fx * (cz.length * 0.45),
+    cz.x + fx * (cz.length * 0.5 - 1.5),
     cz.yTop,
-    cz.z + fz * (cz.length * 0.45),
+    cz.z + fz * (cz.length * 0.5 - 1.5),
   );
   assert.equal(atSummit, null, "Reaching summit exits 2D climb camera back to 3D runner view");
 });
@@ -1055,10 +1088,10 @@ test("2D climb tower evaluateSolidBlockCollisions prevents wall & platform phase
   assert.equal(ceilingHit.hitCeiling, true, "Jumping into platform underside must register ceiling bonk");
   assert.ok(ceilingHit.resolvedY <= undersideY - 1.7 + 0.02);
 
-  // 4. Approach corridor into 2D tower (before and through climb1 / clpad1) must have ZERO blocking walls
-  const climb1 = c1.platforms.find((p) => p.id.includes("climb1"));
-  const clpad1 = c1.obstacles.find((o) => o.id.includes("clpad1"));
-  assert.ok(climb1 && clpad1, "2D tower must expose climb1 base deck and clpad1 trampoline");
+  // 4. Approach corridor into 2D tower (before and through j_cl1 / j_pad1) must have ZERO blocking walls
+  const climb1 = c1.platforms.find((p) => p.id.includes("j_cl1"));
+  const clpad1 = c1.obstacles.find((o) => o.id.includes("j_pad1"));
+  assert.ok(climb1 && clpad1, "2D tower must expose j_cl1 base deck and j_pad1 trampoline");
   for (let backDist = -34; backDist <= 4; backDist += 1.5) {
     const px = climb1.x + czFx * backDist;
     const pz = climb1.z + czFz * backDist;
@@ -1071,15 +1104,15 @@ test("2D climb tower evaluateSolidBlockCollisions prevents wall & platform phase
     );
   }
 
-  // 5. Launching from clpad1 must clear climb2a underside without ceiling bonk
+  // 5. Launching from j_pad1 must clear j_cl2 underside without ceiling bonk
   let simX = clpad1.x;
   let simY = clpad1.y + 0.05;
   let simZ = clpad1.z;
-  let simVy = clpad1.jumpVy || 20.6;
-  const simVx = czFx * (clpad1.forwardBoost || 6.4);
-  const simVz = czFz * (clpad1.forwardBoost || 6.4);
-  let reachedClimb2a = false;
-  for (let step = 0; step < 60; step++) {
+  let simVy = clpad1.jumpVy || 20.5;
+  const simVx = czFx * (clpad1.forwardBoost || 7.6);
+  const simVz = czFz * (clpad1.forwardBoost || 7.6);
+  let reachedClimb2 = false;
+  for (let step = 0; step < 65; step++) {
     const dt = 0.02;
     simVy += -32 * dt;
     simX += simVx * dt;
@@ -1087,16 +1120,16 @@ test("2D climb tower evaluateSolidBlockCollisions prevents wall & platform phase
     simY += simVy * dt;
     const zNow = getActiveClimbZone(c1, simX, simY, simZ);
     const col = evaluateSolidBlockCollisions(c1, simX, simY, simZ, simVy, 0.42, 1.55, 0, zNow);
-    assert.equal(col.hitCeiling, false, `clpad1 arc step ${step} must not bonk head on climb2a underside`);
+    assert.equal(col.hitCeiling, false, `j_pad1 arc step ${step} must not bonk head on j_cl2 underside`);
     if (simVy <= 0) {
       const surf = sampleCourseSurfaceAt(c1, simX, simY, simZ, 0.42, 0);
-      if (surf && surf.platform.id.includes("climb2a") && simY <= surf.surfaceY + 0.4) {
-        reachedClimb2a = true;
+      if (surf && surf.platform.id.includes("j_cl2") && simY <= surf.surfaceY + 0.4) {
+        reachedClimb2 = true;
         break;
       }
     }
   }
-  assert.equal(reachedClimb2a, true, "Jumping on clpad1 must land cleanly atop Stage 2 climb2a deck");
+  assert.equal(reachedClimb2, true, "Jumping on j_pad1 must land cleanly atop Stage 2 j_cl2 deck");
 });
 
 test("ClassroomHub synchronized round lifecycle, early-finisher podium, lounge bonus, Hardcore bypass, and MultiplayerHub power_cast hazard cooldown", async () => {
@@ -1308,6 +1341,560 @@ test("ClassroomHub synchronized round lifecycle, early-finisher podium, lounge b
     hub.dispose();
   }
 });
+
+test("starter worlds define 4 distinct themes, obstacle sets, music slots, levels, and end bosses", () => {
+  assert.equal(WORLDS.length, 4);
+  const expectedIds = ["jungle", "ice_cave", "lava_volcano", "ruins"];
+  assert.deepEqual(
+    WORLDS.map((w) => w.id),
+    expectedIds,
+  );
+
+  const trackColors = new Set<string>();
+  const fogColors = new Set<string>();
+  const musicSlots = new Set<string>();
+  const obstacleSigs = new Set<string>();
+
+  for (const world of WORLDS) {
+    assert.ok(world.nameKey && world.descKey);
+    assert.ok(world.palette.trackMain && world.palette.hazardColor && world.palette.accentColor);
+    assert.ok(world.environment.fogColor && world.environment.waterColor);
+    assert.ok(world.environment.fogFar > world.environment.fogNear);
+    assert.ok(world.obstacleSet.length >= 4);
+    assert.equal(world.levels.length, 3, `World ${world.id} must define 3 starter levels`);
+
+    trackColors.add(world.palette.trackMain);
+    fogColors.add(world.environment.fogColor);
+    musicSlots.add(world.musicSlot);
+    obstacleSigs.add(world.obstacleSet.join(","));
+
+    for (let i = 0; i < world.levels.length; i++) {
+      const lvl = world.levels[i];
+      assert.equal(lvl.index, i + 1);
+      assert.ok(lvl.length >= 250);
+      assert.ok(lvl.checkpoints >= 3);
+      assert.ok(lvl.difficulty >= 1);
+      if (i === world.levels.length - 1) {
+        assert.ok(lvl.boss && lvl.boss.scale > 1.3, `Final level of ${world.id} must have a boss`);
+      } else {
+        assert.equal(lvl.boss, null);
+      }
+    }
+  }
+
+  assert.equal(trackColors.size, 4, "All 4 worlds must have distinct track colors");
+  assert.equal(fogColors.size, 4, "All 4 worlds must have distinct fog colors");
+  assert.equal(musicSlots.size, 4, "All 4 worlds must have distinct music slots");
+  assert.equal(obstacleSigs.size, 4, "All 4 worlds must have distinct obstacle sets");
+});
+
+test("buildRunnerCourse applies world themes, boss arenas, and preserves Wall Jump & Checkpoints", () => {
+  for (const world of WORLDS) {
+    const level1 = getWorldLevel(world.id, 1);
+    const course1 = buildRunnerCourse(
+      level1.grammarLevel,
+      buildWorldCourseOptions(world, level1) as unknown as Parameters<typeof buildRunnerCourse>[1],
+    );
+    assert.equal(course1.worldId, world.id);
+    assert.equal(course1.musicSlot, world.musicSlot);
+    assert.equal(course1.theme.trackMain, world.palette.trackMain);
+    assert.equal(course1.theme.fogColor, world.environment.fogColor);
+    assert.equal(course1.gates.length, 10, "All 10 grammar gates must stay intact");
+    const checkpoints1 = course1.platforms.filter((p) => p.kind === "checkpoint");
+    assert.ok(checkpoints1.length >= 2, "Checkpoints must stay intact");
+    assert.ok(
+      course1.walls.some((w) => Boolean(w.wallJump)),
+      `World ${world.id} must preserve Wall Jump segments`,
+    );
+    assert.equal(
+      course1.enemies.some((e) => Boolean(e.isBoss)),
+      false,
+      `Level 1 of ${world.id} should not spawn a boss`,
+    );
+
+    const level3 = getWorldLevel(world.id, 3);
+    const course3 = buildRunnerCourse(
+      level3.grammarLevel,
+      buildWorldCourseOptions(world, level3) as unknown as Parameters<typeof buildRunnerCourse>[1],
+    );
+    const checkpoints3 = course3.platforms.filter((p) => p.kind === "checkpoint");
+    assert.ok(checkpoints3.length >= checkpoints1.length, "Higher level checkpoints must stay intact");
+    const bossEnemy = course3.enemies.find((e) => Boolean(e.isBoss));
+    assert.ok(bossEnemy, `Level 3 of ${world.id} must spawn a boss enemy before the finish crown`);
+    assert.ok((bossEnemy?.bossScale || 1) > 1.3);
+    const bossProg = sampleCourseTrackProgress(course3, bossEnemy!.x, bossEnemy!.z);
+    assert.ok(
+      bossProg.progressPct > 0.75 && bossProg.progressPct < 1.0,
+      `Boss must patrol in the final arena before the finish crown (got ${bossProg.progressPct})`,
+    );
+    assert.ok(
+      course3.walls.some((w) => Boolean(w.wallJump)),
+      `Boss level of ${world.id} must preserve Wall Jump segments`,
+    );
+  }
+});
+
+test("world progression unlocks sequentially and persists to storage", () => {
+  const storeMap = new Map<string, string>();
+  const fakeStorage = {
+    getItem: (k: string) => (storeMap.has(k) ? storeMap.get(k)! : null),
+    setItem: (k: string, v: string) => {
+      storeMap.set(k, String(v));
+    },
+  };
+
+  let progress = loadWorldProgress(fakeStorage);
+  assert.equal(isWorldUnlocked(progress, "jungle"), true);
+  assert.equal(isWorldLevelUnlocked(progress, "jungle", 1), true);
+  assert.equal(isWorldLevelUnlocked(progress, "jungle", 2), false);
+  assert.equal(isWorldUnlocked(progress, "ice_cave"), false);
+
+  // Clear jungle-1 in 84.5s -> unlocks jungle-2 and saves best time
+  const clear1 = recordWorldLevelClear(progress, "jungle", 1, 84.5, { passed: true });
+  assert.equal(clear1.updated, true);
+  assert.equal(clear1.newBestTime, true);
+  assert.deepEqual(clear1.unlockedNext, { worldId: "jungle", levelIndex: 2 });
+  progress = saveWorldProgress(fakeStorage, clear1.progress);
+  assert.equal(getBestTime(progress, "jungle", 1), 84.5);
+  assert.equal(isWorldLevelUnlocked(progress, "jungle", 2), true);
+
+  // Slower re-clear keeps faster best time
+  const slowerClear = recordWorldLevelClear(progress, "jungle", 1, 102.3, { passed: true });
+  assert.equal(slowerClear.newBestTime, false);
+  assert.equal(getBestTime(slowerClear.progress, "jungle", 1), 84.5);
+
+  // Clear jungle-2 and jungle-3 -> unlocks ice_cave-1
+  const clear2 = recordWorldLevelClear(progress, "jungle", 2, 91.2, { passed: true });
+  const clear3 = recordWorldLevelClear(clear2.progress, "jungle", 3, 99.0, { passed: true });
+  assert.deepEqual(clear3.unlockedNext, { worldId: "ice_cave", levelIndex: 1 });
+  saveWorldProgress(fakeStorage, clear3.progress);
+
+  // Reload from storage verifies persistence
+  const reloaded = loadWorldProgress(fakeStorage);
+  assert.ok(storeMap.has(WORLD_PROGRESS_STORAGE_KEY));
+  assert.equal(isWorldUnlocked(reloaded, "ice_cave"), true);
+  assert.equal(isWorldLevelUnlocked(reloaded, "ice_cave", 1), true);
+  assert.equal(isWorldLevelUnlocked(reloaded, "ice_cave", 2), false);
+  assert.deepEqual(getNextWorldLevel("ruins", 3), null);
+});
+
+test("debug mode validates hackerman password, unlocks temporarily, and never records bestTimes", () => {
+  assert.equal(verifyDebugPassword("hackerman"), true);
+  assert.equal(verifyDebugPassword("Hackerman"), false);
+  assert.equal(verifyDebugPassword("password"), false);
+  assert.equal(verifyDebugPassword(""), false);
+
+  const realProgress = createDefaultWorldProgress();
+  assert.equal(isWorldUnlocked(realProgress, "ruins", false), false);
+  assert.equal(isWorldLevelUnlocked(realProgress, "ruins", 3, false), false);
+
+  // Debug mode unlocks everything temporarily without touching realProgress
+  assert.equal(isWorldUnlocked(realProgress, "ruins", true), true);
+  assert.equal(isWorldLevelUnlocked(realProgress, "ruins", 3, true), true);
+  assert.equal(isWorldUnlocked(realProgress, "ruins", false), false);
+
+  // Debug runs must never modify bestTimes or unlock progression
+  const debugClear = recordWorldLevelClear(realProgress, "ruins", 3, 18.25, {
+    passed: true,
+    isDebugRun: true,
+  });
+  assert.equal(debugClear.updated, false);
+  assert.equal(debugClear.newBestTime, false);
+  assert.equal(debugClear.unlockedNext, null);
+  assert.equal(getBestTime(debugClear.progress, "ruins", 3), null);
+  assert.equal(isWorldUnlocked(debugClear.progress, "ruins", false), false);
+});
+
+test("expanded jungle world adds balance logs, canopy jump vaults, extra checkpoints, and wide Totem boss arena", () => {
+  const jungle = getWorldById("jungle");
+  assert.ok(jungle.obstacleSet.includes("balance_beam"));
+
+  const j1 = getWorldLevel("jungle", 1);
+  const j2 = getWorldLevel("jungle", 2);
+  const j3 = getWorldLevel("jungle", 3);
+
+  const c1 = buildRunnerCourse(j1.grammarLevel, buildWorldCourseOptions(jungle, j1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+  const c2 = buildRunnerCourse(j2.grammarLevel, buildWorldCourseOptions(jungle, j2) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+  const c3 = buildRunnerCourse(j3.grammarLevel, buildWorldCourseOptions(jungle, j3) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+
+  assert.ok(c1.platforms.filter((p) => p.kind === "balance_beam").length >= 2, "Jungle 1 must include canopy balance logs");
+  assert.ok(c1.obstacles.filter((o) => o.kind === "jumppad").length >= 2, "Jungle 1 must include jump pad vaults");
+  assert.ok(c2.obstacles.filter((o) => o.kind === "pendulum").length >= 3, "Jungle 2 must escalate with twin pendulum canyons");
+  assert.ok(
+    c3.platforms.filter((p) => p.kind === "checkpoint" && p.midClimbCheckpoint).length >= 2,
+    "Jungle 3 (5 checkpoints) must place extra mid-course checkpoints",
+  );
+  assert.ok(c3.totalLength > c2.totalLength && c2.totalLength > c1.totalLength, "Jungle levels must grow longer from 1 to 3");
+  const boss = c3.enemies.find((e) => e.isBoss);
+  assert.ok(boss && boss.bossNameKey === "world_jungle_boss", "Jungle 3 must spawn Totem Slime boss");
+  assert.ok(c3.platforms.some((p) => p.width >= 27), "Jungle 3 must build the widened Totem Boss Arena");
+  assert.equal(c3.gates.length, 10);
+  assert.ok(c3.walls.some((w) => Boolean(w.wallJump)));
+});
+
+test("jungle sub-levels have unique running paths and every biome has distinct, escalating 2D climb towers", () => {
+  const jungle = getWorldById("jungle");
+  const jCourses = [1, 2, 3].map((idx) => {
+    const lvl = getWorldLevel("jungle", idx);
+    return buildRunnerCourse(
+      lvl.grammarLevel,
+      buildWorldCourseOptions(jungle, lvl) as unknown as Parameters<typeof buildRunnerCourse>[1],
+    );
+  });
+
+  // 1. Unique gate yaw trajectories across jungle-1, jungle-2, jungle-3
+  const yawSigs = jCourses.map((c) => c.gates.map((g) => Math.round((g.yaw || 0) * 100)).join(","));
+  assert.equal(new Set(yawSigs).size, 3, "Jungle 1, 2, and 3 must follow distinct serpentine routes");
+
+  // 2. Headings never double back South (stay within [-PI/2, +PI/2])
+  for (let i = 0; i < jCourses.length; i++) {
+    for (const plat of jCourses[i].platforms) {
+      assert.ok(
+        Math.abs(plat.yaw || 0) <= Math.PI * 0.5 + 0.02,
+        `Jungle-${i + 1} platform ${plat.id} yaw ${(plat.yaw || 0).toFixed(2)} must not turn back South`,
+      );
+    }
+  }
+
+  // 3. Unique & escalating 2D climb towers for Jungle 1–3
+  const jZones = jCourses.map((c) => c.climbZones[0]);
+  assert.deepEqual(
+    jZones.map((z) => z.variant),
+    ["canopy_bounce", "vine_switchback", "totem_gauntlet"],
+  );
+  const jRises = jZones.map((z) => z.yTop - z.yBase);
+  assert.ok(
+    jRises[0] < jRises[1] && jRises[1] < jRises[2],
+    `Jungle 2D tower rise must escalate (got ${jRises.map((r) => r.toFixed(1)).join(" -> ")})`,
+  );
+  assert.ok(
+    jZones[0].corridorWidth > jZones[1].corridorWidth && jZones[1].corridorWidth > jZones[2].corridorWidth,
+    "Jungle 2D tower ledges must narrow progressively across sub-levels",
+  );
+  assert.equal(
+    jCourses[0].platforms.some((p) => p.id.includes("j_crumb1") && p.kind === "crumbling"),
+    false,
+    "Jungle-1 2D tower should stay forgiving without crumbling bridge",
+  );
+  assert.equal(
+    jCourses[1].platforms.filter((p) => p.id.includes("j_sh")).length,
+    2,
+    "Jungle-2 2D tower should feature twin counter-phase bamboo shuttles",
+  );
+  assert.ok(
+    jCourses[1].vines.length >= 3,
+    "Jungle-2 2D tower should add extra swinging vines",
+  );
+  assert.equal(
+    jCourses[2].platforms.some((p) => p.id.includes("j_crumb1") && p.kind === "crumbling"),
+    true,
+    "Jungle-3 2D tower should escalate with crumbling bridge",
+  );
+
+  // 4. All 4 biomes produce distinct 2D tower variants & strictly escalating difficultyTier
+  const ice = getWorldById("ice_cave");
+  const lava = getWorldById("lava_volcano");
+  const ruins = getWorldById("ruins");
+  const i1 = getWorldLevel("ice_cave", 1);
+  const l1 = getWorldLevel("lava_volcano", 1);
+  const r1 = getWorldLevel("ruins", 1);
+
+  const cIce = buildRunnerCourse(i1.grammarLevel, buildWorldCourseOptions(ice, i1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+  const cLava = buildRunnerCourse(l1.grammarLevel, buildWorldCourseOptions(lava, l1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+  const cRuins = buildRunnerCourse(r1.grammarLevel, buildWorldCourseOptions(ruins, r1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+
+  const zIce = cIce.climbZones[0];
+  const zLava = cLava.climbZones[0];
+  const zRuins = cRuins.climbZones[0];
+
+  assert.equal(zIce.variant, "ice_ascent");
+  assert.equal(zLava.variant, "lava_crater");
+  assert.equal(zRuins.variant, "ruins_spire");
+
+  const tiers = [
+    jZones[0].difficultyTier || 0,
+    jZones[1].difficultyTier || 0,
+    jZones[2].difficultyTier || 0,
+    zIce.difficultyTier || 0,
+    zLava.difficultyTier || 0,
+    zRuins.difficultyTier || 0,
+  ];
+  for (let i = 0; i < tiers.length - 1; i++) {
+    assert.ok(tiers[i] < tiers[i + 1], `2D tower difficultyTier must strictly escalate (${tiers.join(" < ")})`);
+  }
+
+  assert.ok(
+    cIce.platforms.filter((p) => p.id.includes("i_ss") && p.kind === "seesaw").length >= 2,
+    "Ice 2D tower must chain twin glacier seesaws",
+  );
+  assert.ok(
+    cLava.enemies.some((e) => e.kind === "charger_beetle"),
+    "Lava 2D tower must spawn charger_beetle",
+  );
+  assert.ok(
+    cRuins.obstacles.some((o) => o.kind === "piston"),
+    "Ruins 2D tower must include boxing-glove piston trap",
+  );
+
+  // 5. Verify every climb tower wall-jump chimney maintains >= 2.3m headroom above mid-climb checkpoint
+  for (const course of [...jCourses, cIce, cLava, cRuins]) {
+    const midCp = course.platforms.find((p) => p.midClimbCheckpoint);
+    assert.ok(midCp, `Course ${course.worldId}-${course.level} must include mid-climb checkpoint`);
+    const jumpWalls = course.walls.filter((w) => w.wallJump);
+    assert.ok(jumpWalls.length >= 2, `Course ${course.worldId}-${course.level} must include twin chimney walls`);
+    for (const w of jumpWalls) {
+      assert.ok(
+        w.y - midCp.y >= 2.3,
+        `Course ${course.worldId}-${course.level} wall ${w.id} headroom ${(w.y - midCp.y).toFixed(2)}m must be >= 2.3m`,
+      );
+    }
+  }
+});
+
+test("corridor side walls provide solid horizontal collision without blocking spawn, gates, or 2D climb approaches", () => {
+  const classic1 = buildRunnerCourse(1);
+  assert.ok(classic1.sideWalls.some((sw) => sw.kind === "curb" && sw.solid), "Level 1 must expose solid curb side walls");
+  assert.ok(classic1.sideWalls.some((sw) => sw.kind === "cliff" && sw.solid), "Level 1 must expose solid outer cliff walls");
+  assert.ok(classic1.sideWalls.some((sw) => sw.kind === "ramp_bank" && sw.solid), "Level 1 must expose solid ramp bank walls");
+
+  // Spawn deck curb blocks runner trying to walk off the side through the wall
+  const spawnCurb = classic1.sideWalls.find((sw) => sw.hostPlatformId === classic1.platforms[0].id && sw.kind === "curb");
+  assert.ok(spawnCurb, "Spawn platform must have flanking curb walls");
+  const hitCurb = evaluateSolidBlockCollisions(
+    classic1,
+    spawnCurb.x,
+    classic1.spawn.y + 0.1,
+    spawnCurb.z,
+    0,
+    0.42,
+    1.55,
+    0,
+  );
+  assert.equal(hitCurb.collided, true, "Runner hitting side curb wall must collide solidly");
+  assert.equal(hitCurb.canWallJump, false, "Corridor side curbs must not grant wall-jump");
+  assert.equal(hitCurb.hitCeiling, false, "Corridor side curbs must never trigger ceiling bonks");
+  assert.ok(Math.abs(hitCurb.resolvedX) < Math.abs(spawnCurb.x), "Curb push-out must keep runner on the track");
+
+  // Verify spawn, every gate center, and finish stay completely unobstructed across Level 1 & all 4 biomes
+  const sampleCourses = [
+    classic1,
+    ...WORLDS.map((w) => {
+      const l1 = getWorldLevel(w.id, 1);
+      return buildRunnerCourse(l1.grammarLevel, buildWorldCourseOptions(w, l1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+    }),
+  ];
+  for (const course of sampleCourses) {
+    const label = `${course.worldId || "classic"}-${course.level}`;
+    const spHit = evaluateSolidBlockCollisions(course, course.spawn.x, course.spawn.y + 0.1, course.spawn.z, 0, 0.42, 1.55, 0);
+    assert.equal(spHit.collided, false, `${label} spawn must not collide with any side wall`);
+    for (const g of course.gates) {
+      const gHit = evaluateSolidBlockCollisions(course, g.x, g.y + 0.1, g.z, 0, 0.42, 1.55, 0);
+      assert.equal(gHit.collided, false, `${label} gate ${g.index} center must stay clear of side walls`);
+    }
+    const finHit = evaluateSolidBlockCollisions(course, course.finish.x, course.finish.y + 0.1, course.finish.z, 0, 0.42, 1.55, 0);
+    assert.equal(finHit.collided, false, `${label} finish center must stay clear of side walls`);
+  }
+});
+
+test("zero side walls block walkable interiors, corners, or split lanes and zero coplanar corner cliffs flicker across all 13 courses", () => {
+  const walkableKinds = new Set([
+    "static",
+    "normal",
+    "checkpoint",
+    "finish",
+    "ramp",
+    "ice",
+    "conveyor",
+    "seesaw",
+    "balance_beam",
+    "crumbling",
+  ]);
+  const allCourses: Array<{ label: string; course: ReturnType<typeof buildRunnerCourse> }> = [
+    { label: "classic-1", course: buildRunnerCourse(1) },
+  ];
+  for (const w of WORLDS) {
+    for (const lv of w.levels) {
+      allCourses.push({
+        label: lv.id,
+        course: buildRunnerCourse(
+          lv.grammarLevel,
+          buildWorldCourseOptions(w.id, lv.index) as unknown as Parameters<typeof buildRunnerCourse>[1],
+        ),
+      });
+    }
+  }
+
+  for (const { label, course } of allCourses) {
+    for (const p of course.platforms) {
+      if (p.kind === "hex") {
+        const res = evaluateSolidBlockCollisions(course, p.x, p.y + 0.15, p.z, 0, 0.5, 1.8, 0);
+        assert.equal(
+          res.collided,
+          false,
+          `${label} hex tile ${p.id} must not be overlapped by any side wall`,
+        );
+        continue;
+      }
+      if (!walkableKinds.has(p.kind)) continue;
+      const yaw = p.yaw || 0;
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+      const wy = p.kind === "ramp" ? ((p.yStart ?? p.y) + (p.yEnd ?? p.y)) * 0.5 : p.y;
+      for (const u of [-0.45, -0.22, 0, 0.22, 0.45]) {
+        for (const v of [-0.45, -0.22, 0, 0.22, 0.45]) {
+          const lx = u * p.width;
+          const lz = v * p.length;
+          const wx = p.x + rx * lx - fx * lz;
+          const wz = p.z + rz * lx - fz * lz;
+          const res = evaluateSolidBlockCollisions(course, wx, wy + 0.15, wz, 0, 0.5, 1.8, 0);
+          assert.equal(res.collided, false, `${label} ${p.id}@(${u},${v}) must not be blocked by any wall`);
+        }
+      }
+    }
+
+    const solidWalls = course.sideWalls.filter((sw) => sw.kind === "cliff" || sw.kind === "curb");
+    for (let i = 0; i < solidWalls.length; i++) {
+      for (let j = i + 1; j < solidWalls.length; j++) {
+        const a = solidWalls[i];
+        const b = solidWalls[j];
+        if (a.kind !== b.kind) continue;
+        if (Math.abs((a.yaw || 0) - (b.yaw || 0)) < 0.2) continue;
+        const dist = Math.hypot(a.x - b.x, a.z - b.z);
+        if (dist >= (a.length + b.length) * 0.52) continue;
+        const topA = a.hostY + a.riseAbove;
+        const topB = b.hostY + b.riseAbove;
+        assert.ok(
+          Math.abs(topA - topB) >= 0.25,
+          `${label} perpendicular ${a.id} & ${b.id} must not share coplanar top Y (dTop=${(topA - topB).toFixed(2)})`,
+        );
+      }
+    }
+  }
+});
+
+test("jungle-2 (Lianen-Schlucht) includes unobstructed playable swingable vines with accurate oscillation and grab detection", () => {
+  const vineCourse = buildRunnerCourse(
+    2,
+    buildWorldCourseOptions("jungle", 2) as unknown as Parameters<typeof buildRunnerCourse>[1],
+  );
+  assert.equal(vineCourse.worldLevelId, "jungle-2");
+  assert.ok(vineCourse.vines.length >= 5, "jungle-2 must expose >= 5 swingable vines across its two canyons");
+
+  const firstVine = vineCourse.vines[0];
+  const t0 = getVineTipPositionAt(firstVine, 0);
+  const t1 = getVineTipPositionAt(firstVine, Math.PI / (2 * firstVine.swingSpeed));
+  assert.ok(Math.hypot(t1.x - t0.x, t1.z - t0.z) > 1.2, "Vine tip must swing clearly forward/back over time");
+  assert.ok(t0.y < firstVine.pivotY && t1.y < firstVine.pivotY, "Vine tip must always hang below its overhead beam");
+
+  // Every vine tip must stay completely free of solid walls
+  for (const vine of vineCourse.vines) {
+    const tip = getVineTipPositionAt(vine, 0);
+    const hit = evaluateSolidBlockCollisions(vineCourse, tip.x, tip.y, tip.z, 0, 0.6, 1.8, 0);
+    assert.equal(hit.collided, false, `Vine ${vine.id} swing tip must not clip into solid walls`);
+  }
+
+  // Grab detection succeeds near tip and skips ignoreVineId cleanly
+  const grabbed = findGrabbableVine(vineCourse, t0.x + 0.4, t0.y, t0.z - 0.3, 0);
+  assert.equal(grabbed?.vine.id, firstVine.id, "Player jumping near glowing vine tip must grab it");
+  const ignored = findGrabbableVine(vineCourse, t0.x, t0.y, t0.z, 0, firstVine.id);
+  assert.equal(ignored, null, "Released vine must be ignored during cooldown");
+  const farMiss = findGrabbableVine(vineCourse, t0.x + 12, t0.y, t0.z + 12, 0);
+  assert.equal(farMiss, null, "Player far from vine must not grab it");
+});
+
+test("biome 2D climb towers are ~2x longer, fundamentally distinct, and expose working unique biome traps", () => {
+  const j1 = buildRunnerCourse(1, buildWorldCourseOptions("jungle", 1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+  const i1 = buildRunnerCourse(1, buildWorldCourseOptions("ice_cave", 1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+  const v1 = buildRunnerCourse(1, buildWorldCourseOptions("lava_volcano", 1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+  const r1 = buildRunnerCourse(1, buildWorldCourseOptions("ruins", 1) as unknown as Parameters<typeof buildRunnerCourse>[1]);
+
+  assert.ok(j1.climbZones[0].length >= 120 && j1.vines.length >= 2);
+  assert.ok(i1.climbZones[0].length >= 128 && i1.obstacles.some((o) => o.kind === "falling_icicle"));
+  assert.ok(v1.climbZones[0].length >= 132 && v1.obstacles.some((o) => o.kind === "flame_jet"));
+  assert.ok(
+    r1.climbZones[0].length >= 138 &&
+      r1.obstacles.some((o) => o.kind === "crushing_slab") &&
+      r1.obstacles.some((o) => o.kind === "dart_trap"),
+  );
+
+  // 1. Blowgun dart trap (active hit + idle miss)
+  const dart = j1.obstacles.find((o) => o.kind === "dart_trap")!;
+  const tDartActive = 0.4 - (dart.phase ?? 0) + (dart.cyclePeriod ?? 2.65) * 3;
+  const ds = getDartTrapStateAt(dart, tDartActive);
+  assert.equal(ds.active, true);
+  const dartHit = evaluateObstacleCollisions(j1, ds.dartX, ds.dartY - 0.5, ds.dartZ, 0.42, 1.7, tDartActive);
+  assert.equal(dartHit?.kind, "dart_trap");
+  assert.equal(dartHit?.isHazard, true);
+  const tDartIdle = (dart.activeDuration ?? 0.9) + 0.35 - (dart.phase ?? 0) + (dart.cyclePeriod ?? 2.65) * 3;
+  assert.equal(getDartTrapStateAt(dart, tDartIdle).active, false);
+
+  // 2. Falling icicle trap (falling impact hit + shattered/hanging safe)
+  const icicle = i1.obstacles.find((o) => o.kind === "falling_icicle")!;
+  const tIceFall = 1.05 - (icicle.phase ?? 0) + (icicle.cyclePeriod ?? 3.1) * 3;
+  const isFall = getIcicleTrapStateAt(icicle, tIceFall);
+  assert.equal(isFall.state, "falling");
+  const iceHit = evaluateObstacleCollisions(i1, icicle.x, isFall.icicleY - 0.2, icicle.z, 0.45, 1.7, tIceFall);
+  assert.equal(iceHit?.kind, "falling_icicle");
+  assert.equal(iceHit?.isHazard, true);
+  const tIceHang = 2.4 - (icicle.phase ?? 0) + (icicle.cyclePeriod ?? 3.1) * 3;
+  assert.equal(getIcicleTrapStateAt(icicle, tIceHang).state, "hanging");
+  assert.notEqual(
+    evaluateObstacleCollisions(i1, icicle.x, icicle.y + 0.2, icicle.z, 0.45, 1.7, tIceHang)?.kind,
+    "falling_icicle",
+  );
+
+  // 3. Flame jet geyser trap (active eruption hit + idle safe)
+  const flame = v1.obstacles.find((o) => o.kind === "flame_jet")!;
+  const tFlameActive = 0.4 - (flame.phase ?? 0) + (flame.cyclePeriod ?? 3.0) * 3;
+  assert.equal(getFlameJetStateAt(flame, tFlameActive).state, "active");
+  const flameHit = evaluateObstacleCollisions(v1, flame.x, flame.y + 0.4, flame.z, 0.42, 1.7, tFlameActive);
+  assert.equal(flameHit?.kind, "flame_jet");
+  assert.equal(flameHit?.isHazard, true);
+  const tFlameIdle = 1.5 - (flame.phase ?? 0) + (flame.cyclePeriod ?? 3.0) * 3;
+  assert.equal(getFlameJetStateAt(flame, tFlameIdle).state, "idle");
+  assert.notEqual(
+    evaluateObstacleCollisions(v1, flame.x, flame.y + 0.4, flame.z, 0.42, 1.7, tFlameIdle)?.kind,
+    "flame_jet",
+  );
+
+  // 4. Crushing temple slab trap (hold/slam hit + up safe)
+  const slab = r1.obstacles.find((o) => o.kind === "crushing_slab")!;
+  const tSlabHold = 1.2 - (slab.phase ?? 0) + (slab.cyclePeriod ?? 3.5) * 3;
+  assert.equal(getCrushingSlabStateAt(slab, tSlabHold).state, "hold");
+  const slabHit = evaluateObstacleCollisions(r1, slab.x, slab.y + 0.3, slab.z, 0.42, 1.7, tSlabHold);
+  assert.equal(slabHit?.kind, "crushing_slab");
+  assert.equal(slabHit?.isHazard, true);
+  const tSlabUp = 2.9 - (slab.phase ?? 0) + (slab.cyclePeriod ?? 3.5) * 3;
+  assert.equal(getCrushingSlabStateAt(slab, tSlabUp).state, "up");
+  assert.notEqual(
+    evaluateObstacleCollisions(r1, slab.x, slab.y + 0.3, slab.z, 0.42, 1.7, tSlabUp)?.kind,
+    "crushing_slab",
+  );
+});
+
+test("developer secret code 'setsna' unlocks and persists the Setsna Supermoto skin", () => {
+  assert.equal(verifySkinUnlockCode("setsna"), SETSNA_SUPERMOTO_SKIN_ID);
+  assert.equal(verifySkinUnlockCode("SETSNA"), SETSNA_SUPERMOTO_SKIN_ID);
+  assert.equal(verifySkinUnlockCode("  setsna "), SETSNA_SUPERMOTO_SKIN_ID);
+  assert.equal(verifySkinUnlockCode("hackerman"), null);
+  assert.equal(verifySkinUnlockCode("wrong"), null);
+  assert.equal(verifyDebugPassword("setsna"), false);
+
+  const store = new Map<string, string>();
+  const fakeStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+  };
+  assert.deepEqual(loadUnlockedSkins(fakeStorage), []);
+  saveUnlockedSkins(fakeStorage, [SETSNA_SUPERMOTO_SKIN_ID, SETSNA_SUPERMOTO_SKIN_ID]);
+  assert.deepEqual(loadUnlockedSkins(fakeStorage), [SETSNA_SUPERMOTO_SKIN_ID]);
+});
+
+
 
 
 

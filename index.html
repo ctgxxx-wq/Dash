@@ -92,10 +92,31 @@
             </button>
 
             <div id="title-lang-switch"></div>
+
+            <button
+              type="button"
+              id="title-debug-btn"
+              class="ui-chip-btn ui-wrench-btn"
+              title="Debug-Modus (Passwort)"
+              aria-label="Debug-Modus"
+            >
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+              </svg>
+              <span id="title-debug-label">Debug</span>
+            </button>
           </div>
         </header>
 
-        <div id="title-level-grid" class="level-grid" role="listbox" aria-label="Level wählen"></div>
+        <div id="world-map-section" class="world-map-section">
+          <div class="world-map-head">
+            <span id="world-map-title" class="world-map-title">Weltkarte</span>
+            <span id="world-map-hint" class="world-map-hint">Wähle eine Welt &amp; ein freigeschaltetes Level</span>
+          </div>
+          <div id="world-card-grid" class="world-card-grid" role="tablist" aria-label="Welt wählen"></div>
+        </div>
+
+        <div id="title-level-grid" class="level-grid world-level-grid" role="listbox" aria-label="Level wählen"></div>
 
         <div class="title-cta-row">
           <button type="button" id="start-run-btn" class="start-run-btn" data-start="true">
@@ -164,7 +185,7 @@
         </div>
       </div>
 
-      <!-- Top-Right: Timer, Stars, Online Count & Compact Controls -->
+      <!-- Top-Right: Compact Stats & Single Settings Popover Button -->
       <div class="hud-right">
         <div class="hud-chip hud-stat-chip">
           <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
@@ -185,65 +206,122 @@
           <span id="online-count" class="tabular-nums">1</span>
         </div>
 
-        <button
-          type="button"
-          id="hud-slap-btn"
-          class="hud-icon-btn hud-slap-btn"
-          title="Nahe Läufer &amp; Bots wegklatschen (F)"
-        >
-          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2" />
-            <path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2" />
-            <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8" />
-            <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
-          </svg>
-          <span id="hud-slap-text" class="hud-btn-text">Klatsch [F]</span>
-        </button>
+        <div class="hud-settings-wrap">
+          <button
+            type="button"
+            id="hud-settings-btn"
+            class="hud-icon-btn hud-settings-btn"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="hud-settings-menu"
+            aria-label="Einstellungen"
+            title="Menü &amp; Optionen"
+          >
+            <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
 
-        <button
-          type="button"
-          id="unstuck-btn"
-          class="hud-icon-btn"
-          title="Hängengeblieben? Zurück zum letzten Checkpoint"
-        >
-          <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 12a9 9 0 1 0 3-6.7" />
-            <polyline points="3 4 3 9 8 9" />
-          </svg>
-          <span id="unstuck-text" class="hud-btn-text">Checkpoint</span>
-        </button>
+          <div id="hud-settings-menu" class="hud-settings-menu" role="menu" aria-label="Einstellungen" hidden>
+            <button
+              type="button"
+              id="hud-pause-btn"
+              class="hud-menu-item"
+              role="menuitem"
+              aria-label="Pause (Esc)"
+              title="Pause (Esc / P)"
+            >
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="6" y="4" width="4" height="16" rx="1" />
+                <rect x="14" y="4" width="4" height="16" rx="1" />
+              </svg>
+              <span id="hud-pause-text" class="hud-btn-text">Pause</span>
+            </button>
 
-        <button
-          type="button"
-          id="mute-btn"
-          class="hud-icon-btn"
-          aria-pressed="false"
-          aria-label="Ton an / aus"
-          title="Ton an / aus (M)"
-        >
-          <svg id="mute-icon-on" class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-          </svg>
-          <svg id="mute-icon-off" class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-            <line x1="23" y1="9" x2="17" y2="15" />
-            <line x1="17" y1="9" x2="23" y2="15" />
-          </svg>
-        </button>
+            <button
+              type="button"
+              id="unstuck-btn"
+              class="hud-menu-item"
+              role="menuitem"
+              title="Hängengeblieben? Zurück zum letzten Checkpoint"
+            >
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7" />
+                <polyline points="3 4 3 9 8 9" />
+              </svg>
+              <span id="unstuck-text" class="hud-btn-text">Checkpoint</span>
+            </button>
 
-        <button
-          type="button"
-          id="hud-pause-btn"
-          class="hud-icon-btn"
-          aria-label="Pause (Esc)"
-          title="Pause (Esc / P)"
-        >
-          <svg class="btn-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <rect x="6" y="4" width="4" height="16" rx="1" />
-            <rect x="14" y="4" width="4" height="16" rx="1" />
-          </svg>
-        </button>
+            <button
+              type="button"
+              id="hud-slap-btn"
+              class="hud-menu-item hud-slap-btn"
+              role="menuitem"
+              title="Nahe Läufer &amp; Bots wegklatschen (F)"
+            >
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2" />
+                <path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2" />
+                <path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8" />
+                <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+              </svg>
+              <span id="hud-slap-text" class="hud-btn-text">Klatsch [F]</span>
+            </button>
+
+            <button
+              type="button"
+              id="mute-btn"
+              class="hud-menu-item"
+              role="menuitemcheckbox"
+              aria-pressed="false"
+              aria-label="Ton an / aus"
+              title="Ton an / aus (M)"
+            >
+              <svg id="mute-icon-on" class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+              </svg>
+              <svg id="mute-icon-off" class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <line x1="23" y1="9" x2="17" y2="15" />
+                <line x1="17" y1="9" x2="23" y2="15" />
+              </svg>
+              <span id="mute-text" class="hud-btn-text">Ton an / aus</span>
+            </button>
+
+            <button
+              type="button"
+              id="hud-skin-toggle-btn"
+              class="hud-menu-item hud-skin-item"
+              role="menuitem"
+              hidden
+            >
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="5.5" cy="17.5" r="3.5" />
+                <circle cx="18.5" cy="17.5" r="3.5" />
+                <path d="M15 6a1 1 0 0 0 0-2h-2l-2 5H7l2.5 5H15l3.5-8H15" />
+              </svg>
+              <span id="hud-skin-toggle-text" class="hud-btn-text">Skin: Setsna Supermoto</span>
+            </button>
+
+            <div class="hud-menu-sep" aria-hidden="true"></div>
+
+            <button
+              type="button"
+              id="hud-debug-btn"
+              class="hud-menu-item hud-wrench-btn"
+              role="menuitem"
+              aria-label="Debug-Modus"
+              title="Debug-Modus (Passwort)"
+            >
+              <svg class="btn-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+              </svg>
+              <span id="hud-debug-text" class="hud-btn-text">Entwickler / Code</span>
+            </button>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -338,6 +416,112 @@
     <!-- Preserved Classroom Host/Join & Character Builder Dialogs -->
     <dialog id="avatar-dialog" class="avatar-dialog" closedby="any" aria-label="Läufer anpassen"></dialog>
     <dialog id="classroom-dialog" class="classroom-dialog" closedby="any" aria-label="Klasse beitreten oder erstellen"></dialog>
+
+    <!-- DEBUG MODE ACTIVE BADGE (visible everywhere when Debug Mode is ON) -->
+    <div id="debug-badge" class="debug-badge" role="status" hidden>
+      <span class="debug-badge-dot" aria-hidden="true"></span>
+      <span id="debug-badge-text" class="debug-badge-text">DEBUG-MODUS</span>
+      <button type="button" id="debug-badge-panel-btn" class="debug-badge-btn">Panel</button>
+      <button type="button" id="debug-badge-off-btn" class="debug-badge-btn is-exit">Beenden</button>
+    </div>
+
+    <!-- DEVELOPER DEBUG PANEL -->
+    <aside id="debug-panel" class="debug-panel" aria-label="Debug-Panel" hidden>
+      <div class="debug-panel-head">
+        <strong id="debug-panel-title">Debug-Panel</strong>
+        <span class="debug-fps-pill"><span id="debug-fps-label">FPS</span>: <span id="debug-fps-val" class="tabular-nums">60</span></span>
+        <button type="button" id="debug-panel-close" class="debug-close-btn" aria-label="Schließen">&times;</button>
+      </div>
+
+      <div class="debug-quick-worlds-wrap">
+        <span id="debug-quick-worlds-label" class="debug-section-label">Sofort in Welt springen</span>
+        <div id="debug-quick-worlds" class="debug-quick-worlds"></div>
+      </div>
+
+      <div class="debug-jump-row">
+        <label class="debug-field">
+          <span id="debug-jump-world-label">Welt</span>
+          <select id="debug-world-select" class="debug-select"></select>
+        </label>
+        <label class="debug-field">
+          <span id="debug-jump-level-label">Level</span>
+          <select id="debug-level-select" class="debug-select"></select>
+        </label>
+        <button type="button" id="debug-jump-btn" class="debug-btn is-accent">Springen</button>
+      </div>
+
+      <div class="debug-toggles-grid">
+        <label class="debug-toggle-row">
+          <input type="checkbox" id="debug-invuln-toggle" />
+          <span id="debug-invuln-label">Unverwundbarkeit</span>
+        </label>
+        <label class="debug-toggle-row">
+          <input type="checkbox" id="debug-freefly-toggle" />
+          <span id="debug-freefly-label">Freiflug-Kamera</span>
+        </label>
+        <label class="debug-toggle-row">
+          <input type="checkbox" id="debug-hitbox-toggle" />
+          <span id="debug-hitbox-label">FPS &amp; Hitboxen</span>
+        </label>
+      </div>
+      <div id="debug-freefly-hint" class="debug-hint" hidden>WASD / Pfeile · Leertaste / E hoch · C / Q runter · Shift Turbo · Maus drehen</div>
+
+      <div class="debug-slider-row">
+        <div class="debug-slider-head">
+          <span id="debug-speed-label">Geschwindigkeit</span>
+          <span id="debug-speed-val" class="tabular-nums">1.0x</span>
+        </div>
+        <input type="range" id="debug-speed-slider" min="0.5" max="3.0" step="0.1" value="1.0" />
+      </div>
+
+      <div class="debug-actions-row">
+        <button type="button" id="debug-checkpoint-btn" class="debug-btn">Checkpoint setzen</button>
+        <button type="button" id="debug-skip-btn" class="debug-btn">Level überspringen</button>
+      </div>
+
+      <form id="debug-code-form" class="debug-code-row" autocomplete="off">
+        <span id="debug-code-label" class="debug-section-label">Secret-Code</span>
+        <div class="debug-code-controls">
+          <input
+            type="text"
+            id="debug-code-input"
+            class="debug-code-input"
+            placeholder="Code eingeben…"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="submit" id="debug-code-apply-btn" class="debug-btn is-accent">Einlösen</button>
+        </div>
+      </form>
+
+      <button type="button" id="debug-skin-toggle-btn" class="debug-btn is-moto" hidden>
+        Skin: Setsna Supermoto
+      </button>
+
+      <button type="button" id="debug-disable-btn" class="debug-btn is-danger">Debug-Modus ausschalten</button>
+    </aside>
+
+    <!-- DEBUG PASSWORD MODAL (opened via Wrench button) -->
+    <section id="debug-auth-overlay" class="modal-overlay debug-auth-overlay" aria-label="Debug-Passwort" hidden>
+      <form id="debug-auth-form" class="game-modal-card debug-auth-card" autocomplete="off">
+        <div id="debug-auth-eyebrow" class="cl-eyebrow">Entwicklerzugang</div>
+        <h2 id="debug-auth-title" class="cl-title">Debug-Modus aktivieren</h2>
+        <p id="debug-auth-sub" class="debug-auth-sub">Passwort eingeben, um alle Welten &amp; Entwicklerwerkzeuge freizuschalten (wird nicht gespeichert).</p>
+        <input
+          type="password"
+          id="debug-auth-input"
+          class="debug-auth-input"
+          placeholder="Passwort…"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <div id="debug-auth-error" class="debug-auth-error" hidden></div>
+        <div class="debug-auth-actions">
+          <button type="button" id="debug-auth-cancel" class="cl-btn cl-btn-ghost">Abbrechen</button>
+          <button type="submit" id="debug-auth-submit" class="cl-btn cl-btn-primary">Freischalten</button>
+        </div>
+      </form>
+    </section>
 
     <script type="module" src="/client/app.js"></script>
   </body>

@@ -5,6 +5,9 @@ class RunnerSoundFX {
     this.ctx = null;
     this.muted = false;
     this.lastStepAt = 0;
+    this.musicSlot = null;
+    this.musicTimer = null;
+    this.musicStep = 0;
     try {
       this.muted = typeof localStorage !== "undefined" && localStorage.getItem("geminisland_muted_v1") === "1";
     } catch {
@@ -31,6 +34,7 @@ class RunnerSoundFX {
 
   setMuted(next) {
     this.muted = Boolean(next);
+    if (this.muted) this.stopWorldMusic();
     try {
       if (typeof localStorage !== "undefined") {
         localStorage.setItem("geminisland_muted_v1", this.muted ? "1" : "0");
@@ -43,6 +47,51 @@ class RunnerSoundFX {
 
   toggleMute() {
     return this.setMuted(!this.muted);
+  }
+
+  setWorldMusicSlot(slot) {
+    this.musicSlot = slot || null;
+    this.musicStep = 0;
+    if (!this.musicSlot) {
+      this.stopWorldMusic();
+    }
+  }
+
+  startWorldMusic() {
+    if (this.muted || !this.musicSlot || typeof window === "undefined") return;
+    if (this.musicTimer) return;
+    const motifs = {
+      jungle_percussion: {
+        type: "triangle",
+        gain: 0.02,
+        notes: [196, 246.94, 293.66, 329.63, 293.66, 246.94, 220, 261.63],
+        interval: 620,
+        bongo: true,
+      },
+      ice_chimes: { type: "sine", gain: 0.016, notes: [659.25, 783.99, 987.77, 783.99], interval: 1150 },
+      lava_bass: { type: "sawtooth", gain: 0.012, notes: [110, 123.47, 146.83, 123.47], interval: 850 },
+      ruins_mystic: { type: "sine", gain: 0.017, notes: [293.66, 349.23, 440, 329.63], interval: 1100 },
+    };
+    const m = motifs[this.musicSlot];
+    if (!m) return;
+    this.musicTimer = window.setInterval(() => {
+      if (this.muted || !this.musicSlot || !this.ctx || this.ctx.state !== "running") return;
+      const step = this.musicStep;
+      const freq = m.notes[step % m.notes.length];
+      this.musicStep += 1;
+      this.tone({ freq, endFreq: freq * 1.015, type: m.type, gain: m.gain, dur: 0.24 });
+      if (m.bongo && step % 2 === 0) {
+        const bFreq = step % 4 === 0 ? 118 : 158;
+        this.tone({ freq: bFreq, endFreq: bFreq * 0.62, type: "sine", gain: 0.024, dur: 0.11 });
+      }
+    }, m.interval);
+  }
+
+  stopWorldMusic() {
+    if (this.musicTimer && typeof window !== "undefined") {
+      window.clearInterval(this.musicTimer);
+    }
+    this.musicTimer = null;
   }
 
   tone({ freq = 440, endFreq = null, type = "triangle", gain = 0.08, dur = 0.14, delay = 0 } = {}) {

@@ -5,6 +5,25 @@ import { createClassroomController } from "./classroom_ui.js";
 import { createMultiplayerClient } from "./multiplayer_client.js";
 import { generateMathQuizQuestion, checkMathQuizAnswer } from "../src/math_quiz.ts";
 import {
+  WORLDS,
+  SETSNA_SUPERMOTO_SKIN_ID,
+  getWorldById,
+  getWorldLevel,
+  getNextWorldLevel,
+  getBestTime,
+  loadWorldProgress,
+  saveWorldProgress,
+  isWorldUnlocked,
+  isWorldLevelUnlocked,
+  recordWorldLevelClear,
+  verifyDebugPassword,
+  verifySkinUnlockCode,
+  loadUnlockedSkins,
+  saveUnlockedSkins,
+  buildWorldCourseOptions,
+} from "./worlds.js";
+import { saveAppearance } from "./voxel/character_system.js";
+import {
   getLang,
   onLangChange,
   pickLang,
@@ -25,6 +44,9 @@ const worldPromptBanner = document.getElementById("world-prompt-banner");
 // Overlays
 const titleOverlay = document.getElementById("title-overlay");
 const titlePremise = document.getElementById("title-premise");
+const worldMapTitle = document.getElementById("world-map-title");
+const worldMapHint = document.getElementById("world-map-hint");
+const worldCardGrid = document.getElementById("world-card-grid");
 const titleLevelGrid = document.getElementById("title-level-grid");
 const startRunBtn = document.getElementById("start-run-btn");
 const startRunLabel = document.getElementById("start-run-label");
@@ -111,6 +133,61 @@ const resultsCard = document.getElementById("results-card");
 const avatarDialog = document.getElementById("avatar-dialog");
 const classroomDialog = document.getElementById("classroom-dialog");
 
+// Debug Mode DOM Elements
+const debugBadge = document.getElementById("debug-badge");
+const debugBadgeText = document.getElementById("debug-badge-text");
+const debugBadgePanelBtn = document.getElementById("debug-badge-panel-btn");
+const debugBadgeOffBtn = document.getElementById("debug-badge-off-btn");
+const debugPanel = document.getElementById("debug-panel");
+const debugPanelTitle = document.getElementById("debug-panel-title");
+const debugFpsLabel = document.getElementById("debug-fps-label");
+const debugFpsVal = document.getElementById("debug-fps-val");
+const debugPanelClose = document.getElementById("debug-panel-close");
+const debugJumpWorldLabel = document.getElementById("debug-jump-world-label");
+const debugJumpLevelLabel = document.getElementById("debug-jump-level-label");
+const debugWorldSelect = document.getElementById("debug-world-select");
+const debugLevelSelect = document.getElementById("debug-level-select");
+const debugJumpBtn = document.getElementById("debug-jump-btn");
+const debugInvulnToggle = document.getElementById("debug-invuln-toggle");
+const debugInvulnLabel = document.getElementById("debug-invuln-label");
+const debugFreeflyToggle = document.getElementById("debug-freefly-toggle");
+const debugFreeflyLabel = document.getElementById("debug-freefly-label");
+const debugFreeflyHint = document.getElementById("debug-freefly-hint");
+const debugHitboxToggle = document.getElementById("debug-hitbox-toggle");
+const debugHitboxLabel = document.getElementById("debug-hitbox-label");
+const debugSpeedLabel = document.getElementById("debug-speed-label");
+const debugSpeedVal = document.getElementById("debug-speed-val");
+const debugSpeedSlider = document.getElementById("debug-speed-slider");
+const debugCheckpointBtn = document.getElementById("debug-checkpoint-btn");
+const debugSkipBtn = document.getElementById("debug-skip-btn");
+const debugDisableBtn = document.getElementById("debug-disable-btn");
+const debugAuthOverlay = document.getElementById("debug-auth-overlay");
+const debugAuthForm = document.getElementById("debug-auth-form");
+const debugAuthEyebrow = document.getElementById("debug-auth-eyebrow");
+const debugAuthTitle = document.getElementById("debug-auth-title");
+const debugAuthSub = document.getElementById("debug-auth-sub");
+const debugAuthInput = document.getElementById("debug-auth-input");
+const debugAuthError = document.getElementById("debug-auth-error");
+const debugAuthCancel = document.getElementById("debug-auth-cancel");
+const debugAuthSubmit = document.getElementById("debug-auth-submit");
+const titleDebugBtn = document.getElementById("title-debug-btn");
+const titleDebugLabel = document.getElementById("title-debug-label");
+const hudDebugBtn = document.getElementById("hud-debug-btn");
+const hudDebugText = document.getElementById("hud-debug-text");
+const hudSettingsBtn = document.getElementById("hud-settings-btn");
+const hudSettingsMenu = document.getElementById("hud-settings-menu");
+const hudPauseText = document.getElementById("hud-pause-text");
+const muteText = document.getElementById("mute-text");
+const hudSkinToggleBtn = document.getElementById("hud-skin-toggle-btn");
+const hudSkinToggleText = document.getElementById("hud-skin-toggle-text");
+const debugQuickWorldsLabel = document.getElementById("debug-quick-worlds-label");
+const debugQuickWorlds = document.getElementById("debug-quick-worlds");
+const debugCodeForm = document.getElementById("debug-code-form");
+const debugCodeLabel = document.getElementById("debug-code-label");
+const debugCodeInput = document.getElementById("debug-code-input");
+const debugCodeApplyBtn = document.getElementById("debug-code-apply-btn");
+const debugSkinToggleBtn = document.getElementById("debug-skin-toggle-btn");
+
 // Visitor Token Headers
 const VISITOR_STORAGE_KEY = "geminisland_visitor_token_v1";
 let cachedVisitorToken = (() => {
@@ -163,10 +240,82 @@ function showToast(text, durationMs = 3200) {
 
 // App State
 let uiState = "title"; // "title" | "lobby_wait" | "countdown" | "playing" | "question" | "math" | "paused" | "spectating" | "gameover"
-let selectedLevel = 1;
+let worldProgress = loadWorldProgress();
+let selectedWorldId = WORLDS[0].id;
+let selectedWorldLevelIndex = 1;
+let selectedLevel = getWorldLevel(selectedWorldId, selectedWorldLevelIndex).grammarLevel;
 let stations = [];
 let answersByTask = {};
 let gateCorrectness = new Array(10).fill(null);
+
+// In-Memory Debug Mode State (never saved to localStorage)
+let debugModeActive = false;
+let debugPanelOpen = false;
+let hudSettingsOpen = false;
+let unlockedSkins = loadUnlockedSkins();
+
+function isSkinUnlocked(skinId) {
+  return unlockedSkins.includes(skinId);
+}
+
+function setHudSettingsOpen(open) {
+  hudSettingsOpen = Boolean(open);
+  if (hudSettingsMenu) hudSettingsMenu.hidden = !hudSettingsOpen;
+  if (hudSettingsBtn) hudSettingsBtn.setAttribute("aria-expanded", hudSettingsOpen ? "true" : "false");
+}
+
+function closeHudSettingsMenu() {
+  if (hudSettingsOpen) setHudSettingsOpen(false);
+}
+
+function syncUnlockedSkinUi() {
+  const hasSetsna = isSkinUnlocked(SETSNA_SUPERMOTO_SKIN_ID);
+  const curApp = engine?.getLocalAppearance?.();
+  const isSetsnaEquipped = curApp?.specialSkin === SETSNA_SUPERMOTO_SKIN_ID;
+
+  if (hudSkinToggleBtn) {
+    hudSkinToggleBtn.hidden = !hasSetsna;
+    hudSkinToggleBtn.classList.toggle("is-active", isSetsnaEquipped);
+  }
+  if (hudSkinToggleText) {
+    hudSkinToggleText.textContent = isSetsnaEquipped ? t("skinDefaultSwitchBtn") : t("skinSetsnaSwitchBtn");
+  }
+  if (debugSkinToggleBtn) {
+    debugSkinToggleBtn.hidden = !hasSetsna;
+    debugSkinToggleBtn.classList.toggle("is-active", isSetsnaEquipped);
+    debugSkinToggleBtn.textContent = isSetsnaEquipped ? t("skinDefaultSwitchBtn") : t("skinSetsnaSwitchBtn");
+  }
+}
+
+function equipSpecialSkin(skinId, opts = {}) {
+  const cur = engine.getLocalAppearance();
+  const nextApp = saveAppearance({
+    ...cur,
+    specialSkin: skinId || "",
+  });
+  engine.setLocalAppearance(nextApp);
+  syncAvatarSwatchDot(nextApp);
+  syncUnlockedSkinUi();
+  if (!opts.silent) {
+    showToast(
+      skinId === SETSNA_SUPERMOTO_SKIN_ID ? t("skinSwitchedSetsnaToast") : t("skinSwitchedDefaultToast"),
+      3200,
+    );
+  }
+}
+
+function unlockAndEquipSetsnaSkin() {
+  if (!isSkinUnlocked(SETSNA_SUPERMOTO_SKIN_ID)) {
+    unlockedSkins = saveUnlockedSkins(undefined, [...unlockedSkins, SETSNA_SUPERMOTO_SKIN_ID]);
+  }
+  equipSpecialSkin(SETSNA_SUPERMOTO_SKIN_ID, { silent: true });
+  showToast(t("skinSetsnaUnlockedToast"), 4200);
+}
+let debugInvulnerable = false;
+let debugSpeedMultiplier = 1.0;
+let debugFreeFly = false;
+let debugShowHitboxes = false;
+let currentRunTaintedByDebug = false;
 let activeQuestion = null; // { gateIndex, station, task, checked, showHint, selectedTileIndices, isMasteryTrial }
 let activeMathQuestion = null; // { question, chosen, correct, timedOut }
 let activeMathMode = "stamina"; // "stamina" | "tnt"
@@ -273,6 +422,7 @@ function setUiState(nextState) {
       mathResumeTimer = null;
     }
   }
+  closeHudSettingsMenu();
   uiState = nextState;
   document.body.dataset.state = nextState;
   engine?.setGameState(nextState);
@@ -481,57 +631,248 @@ function syncTitleHeader() {
   }
 }
 
-function renderTitleLevelGrid() {
-  if (!titleLevelGrid || !stations.length) return;
-  const prog = classroomCtrl?.getProgressState?.() || {
-    unlockedLevel: 1,
-    completedStationIds: [],
-    stationStars: {},
-  };
-  const unlockedMax = Math.max(1, prog.unlockedLevel || 1);
-  const selectedStation = stations.find((s) => s.level === selectedLevel);
-  if (selectedLevel > unlockedMax && !selectedStation?.isHardcore) {
-    selectedLevel = unlockedMax;
-  }
+function getCurrentWorldAndLevel() {
+  const world = getWorldById(selectedWorldId);
+  const levelCfg = getWorldLevel(world.id, selectedWorldLevelIndex);
+  return { world, levelCfg };
+}
 
-  titleLevelGrid.innerHTML = stations
-    .map((st) => {
-      const isHardcore = Boolean(st.isHardcore);
-      const locked = !isHardcore && st.level > unlockedMax;
-      const isSelected = st.level === selectedLevel;
-      const stars = Number(prog.stationStars?.[st.id] || 0);
-      const starsText = locked
-        ? t("levelLocked")
-        : stars > 0
-          ? "★".repeat(stars) + "☆".repeat(Math.max(0, 3 - stars))
-          : isHardcore
-            ? t("hardcoreBadge")
-            : t("levelReady");
+function clampSelectionToRealProgress() {
+  if (debugModeActive) return;
+  if (isWorldLevelUnlocked(worldProgress, selectedWorldId, selectedWorldLevelIndex, false)) return;
+  // Find highest unlocked world & level cleanly
+  for (let i = WORLDS.length - 1; i >= 0; i--) {
+    const w = WORLDS[i];
+    const unlockedLvl = worldProgress.unlockedByWorld?.[w.id] || 0;
+    if (unlockedLvl >= 1) {
+      selectedWorldId = w.id;
+      selectedWorldLevelIndex = Math.min(w.levels.length, unlockedLvl);
+      selectedLevel = getWorldLevel(selectedWorldId, selectedWorldLevelIndex).grammarLevel;
+      return;
+    }
+  }
+  selectedWorldId = WORLDS[0].id;
+  selectedWorldLevelIndex = 1;
+  selectedLevel = getWorldLevel(selectedWorldId, 1).grammarLevel;
+}
+
+function renderWorldCardGrid() {
+  if (!worldCardGrid) return;
+  worldCardGrid.innerHTML = WORLDS.map((w) => {
+    const isSelected = w.id === selectedWorldId;
+    const unlockedCount = debugModeActive
+      ? w.levels.length
+      : Math.max(0, Math.min(w.levels.length, worldProgress.unlockedByWorld?.[w.id] || 0));
+    const locked = !isWorldUnlocked(worldProgress, w.id, debugModeActive);
+    return `
+      <button
+        type="button"
+        class="world-card ${isSelected ? "is-selected" : ""} ${locked ? "is-locked" : ""}"
+        data-world-select="${escapeHtml(w.id)}"
+        role="tab"
+        aria-selected="${isSelected ? "true" : "false"}"
+      >
+        <div class="world-swatch-bar" aria-hidden="true">
+          <span style="background:${escapeHtml(w.palette.trackMain)}"></span>
+          <span style="background:${escapeHtml(w.palette.trackTrim)}"></span>
+          <span style="background:${escapeHtml(w.palette.hazardColor)}"></span>
+          <span style="background:${escapeHtml(w.palette.accentColor)}"></span>
+        </div>
+        <div class="world-card-name">${escapeHtml(t(w.nameKey))}</div>
+        <div class="world-card-meta">${escapeHtml(locked ? t("worldLockedBadge") : t("worldUnlockedCount", { unlocked: unlockedCount, total: w.levels.length }))}</div>
+      </button>
+    `;
+  }).join("");
+}
+
+function renderTitleLevelGrid() {
+  if (!titleLevelGrid) return;
+  clampSelectionToRealProgress();
+  renderWorldCardGrid();
+
+  const { world, levelCfg } = getCurrentWorldAndLevel();
+  selectedLevel = levelCfg.grammarLevel;
+
+  titleLevelGrid.innerHTML = world.levels
+    .map((lvlCfg) => {
+      const unlocked = isWorldLevelUnlocked(worldProgress, world.id, lvlCfg.index, debugModeActive);
+      const locked = !unlocked;
+      const isSelected = lvlCfg.index === selectedWorldLevelIndex;
+      const best = getBestTime(worldProgress, world.id, lvlCfg.index);
+      const bestStr = best !== null ? formatRunTimer(best) : t("worldBestTimeNone");
+      const st = stations.find((s) => s.level === lvlCfg.grammarLevel);
+      const statusBadge = locked
+        ? t("worldLockedBadge")
+        : lvlCfg.boss
+          ? t("worldBossTag")
+          : `${t("worldBestTimeLabel")}: ${bestStr}`;
+
       return `
         <button
           type="button"
-          class="level-tile ${isSelected ? "is-selected" : ""} ${isHardcore ? "is-hardcore" : ""}"
-          data-level-select="${st.level}"
+          class="level-tile ${isSelected ? "is-selected" : ""} ${locked ? "is-locked" : ""}"
+          data-world-level-select="${lvlCfg.index}"
           ${locked ? "disabled" : ""}
         >
           <div class="level-tile-top">
-            <span>${escapeHtml(t("levelWord", { level: st.level }))}</span>
-            <span class="${isHardcore && stars === 0 ? "hardcore-pill" : "level-tile-stars"}">${escapeHtml(starsText)}</span>
+            <span>${escapeHtml(t("worldDifficultyLabel", { diff: lvlCfg.difficulty }))}</span>
+            <span class="${lvlCfg.boss && !locked ? "level-boss-tag" : "level-tile-stars"}">${escapeHtml(statusBadge)}</span>
           </div>
-          <div class="level-tile-title">${escapeHtml(st.title)}</div>
-          <div class="level-tile-topic">${escapeHtml(pickLang(st.topicDe, st.topicEn))}</div>
+          <div class="level-tile-title">${escapeHtml(t(lvlCfg.nameKey))}</div>
+          <div class="level-tile-topic">${escapeHtml(st ? `${st.title} · ${pickLang(st.topicDe, st.topicEn)}` : t(world.descKey))}</div>
+          <div class="level-tile-meta-row tabular-nums">
+            <span>${escapeHtml(t("worldLengthUnit", { m: lvlCfg.length }))}</span>
+            <span>${escapeHtml(t("worldCheckpointsCount", { count: lvlCfg.checkpoints }))}</span>
+            <span>${escapeHtml(best !== null ? bestStr : "")}</span>
+          </div>
         </button>
       `;
     })
     .join("");
 
-  const activeSt = stations.find((s) => s.level === selectedLevel) || stations[0];
-  if (startRunLabel && activeSt) {
-    startRunLabel.textContent = t("startLevelBtn", {
-      level: activeSt.level,
-      title: activeSt.title,
-    });
+  if (startRunLabel) {
+    startRunLabel.textContent = `${t(world.nameKey)} · ${t(levelCfg.nameKey)}`;
   }
+}
+
+function syncDebugPanelTranslations() {
+  if (debugBadgeText) debugBadgeText.textContent = t("debugBadgeText");
+  if (debugBadgePanelBtn) debugBadgePanelBtn.textContent = t("debugBadgePanelBtn");
+  if (debugBadgeOffBtn) debugBadgeOffBtn.textContent = t("debugBadgeOffBtn");
+  if (debugPanelTitle) debugPanelTitle.textContent = t("debugPanelTitle");
+  if (debugFpsLabel) debugFpsLabel.textContent = t("debugFpsLabel");
+  if (debugJumpWorldLabel) debugJumpWorldLabel.textContent = t("debugJumpWorldLabel");
+  if (debugJumpLevelLabel) debugJumpLevelLabel.textContent = t("debugJumpLevelLabel");
+  if (debugJumpBtn) debugJumpBtn.textContent = t("debugJumpBtn");
+  if (debugInvulnLabel) debugInvulnLabel.textContent = t("debugInvulnerableLabel");
+  if (debugFreeflyLabel) debugFreeflyLabel.textContent = t("debugFreeFlyLabel");
+  if (debugFreeflyHint) debugFreeflyHint.textContent = t("debugFreeFlyHint");
+  if (debugHitboxLabel) debugHitboxLabel.textContent = t("debugFpsHitboxLabel");
+  if (debugSpeedLabel) debugSpeedLabel.textContent = t("debugSpeedLabel");
+  if (debugCheckpointBtn) debugCheckpointBtn.textContent = t("debugSetCheckpointBtn");
+  if (debugSkipBtn) debugSkipBtn.textContent = t("debugSkipLevelBtn");
+  if (debugDisableBtn) debugDisableBtn.textContent = t("debugDisableBtn");
+  if (debugAuthEyebrow) debugAuthEyebrow.textContent = t("debugAuthEyebrow");
+  if (debugAuthTitle) debugAuthTitle.textContent = t("debugAuthTitle");
+  if (debugAuthSub) debugAuthSub.textContent = t("debugAuthSubWithCode");
+  if (debugAuthInput) debugAuthInput.placeholder = t("debugAuthPlaceholder");
+  if (debugAuthCancel) debugAuthCancel.textContent = t("debugAuthCancel");
+  if (debugAuthSubmit) debugAuthSubmit.textContent = t("debugAuthSubmit");
+  if (titleDebugLabel) titleDebugLabel.textContent = t("debugBtnLabel");
+  if (titleDebugBtn) titleDebugBtn.title = t("debugBtnTitle");
+  if (hudDebugBtn) hudDebugBtn.title = t("debugBtnTitle");
+  if (hudDebugText) hudDebugText.textContent = t("hudDebugRowLabel");
+  if (debugQuickWorldsLabel) debugQuickWorldsLabel.textContent = t("debugQuickWorldsLabel");
+  if (debugCodeLabel) debugCodeLabel.textContent = t("devCodeLabel");
+  if (debugCodeInput) debugCodeInput.placeholder = t("devCodePlaceholder");
+  if (debugCodeApplyBtn) debugCodeApplyBtn.textContent = t("devCodeApplyBtn");
+  syncUnlockedSkinUi();
+}
+
+function renderDebugQuickWorlds() {
+  if (!debugQuickWorlds) return;
+  debugQuickWorlds.innerHTML = WORLDS.map((w) => {
+    const isCur = w.id === selectedWorldId;
+    return `
+      <button
+        type="button"
+        class="debug-world-jump-btn ${isCur ? "is-current" : ""}"
+        data-debug-world-jump="${escapeHtml(w.id)}"
+      >
+        <span class="debug-world-swatch" style="background:${escapeHtml(w.palette.trackMain)}"></span>
+        <span>${escapeHtml(t(w.nameKey))}</span>
+      </button>
+    `;
+  }).join("");
+}
+
+function syncDebugJumpSelectors() {
+  if (debugWorldSelect) {
+    debugWorldSelect.innerHTML = WORLDS.map((w) => {
+      const sel = w.id === selectedWorldId ? "selected" : "";
+      return `<option value="${escapeHtml(w.id)}" ${sel}>${escapeHtml(t(w.nameKey))}</option>`;
+    }).join("");
+  }
+  const world = getWorldById(debugWorldSelect?.value || selectedWorldId);
+  if (debugLevelSelect) {
+    debugLevelSelect.innerHTML = world.levels
+      .map((l) => {
+        const sel = world.id === selectedWorldId && l.index === selectedWorldLevelIndex ? "selected" : "";
+        return `<option value="${l.index}" ${sel}>${escapeHtml(t(l.nameKey))}</option>`;
+      })
+      .join("");
+  }
+  renderDebugQuickWorlds();
+}
+
+function syncDebugUi() {
+  if (debugBadge) debugBadge.hidden = !debugModeActive;
+  if (debugPanel) debugPanel.hidden = !(debugModeActive && debugPanelOpen);
+  if (titleDebugBtn) titleDebugBtn.classList.toggle("is-active", debugModeActive);
+  if (hudDebugBtn) hudDebugBtn.classList.toggle("is-active", debugModeActive);
+  document.body.classList.toggle("is-debug-freefly", debugModeActive && debugFreeFly);
+  if (debugInvulnToggle) debugInvulnToggle.checked = debugInvulnerable;
+  if (debugFreeflyToggle) debugFreeflyToggle.checked = debugFreeFly;
+  if (debugFreeflyHint) debugFreeflyHint.hidden = !debugFreeFly;
+  if (debugHitboxToggle) debugHitboxToggle.checked = debugShowHitboxes;
+  if (debugSpeedSlider) debugSpeedSlider.value = String(debugSpeedMultiplier);
+  if (debugSpeedVal) debugSpeedVal.textContent = `${debugSpeedMultiplier.toFixed(1)}x`;
+  if (debugModeActive) syncDebugJumpSelectors();
+}
+
+function openDebugAuthModal() {
+  if (!debugAuthOverlay) return;
+  syncDebugPanelTranslations();
+  if (debugAuthError) {
+    debugAuthError.textContent = "";
+    debugAuthError.hidden = true;
+  }
+  if (debugAuthInput) debugAuthInput.value = "";
+  debugAuthOverlay.hidden = false;
+  setTimeout(() => debugAuthInput?.focus(), 20);
+}
+
+function closeDebugAuthModal() {
+  if (!debugAuthOverlay) return;
+  if (debugAuthInput) debugAuthInput.value = "";
+  if (debugAuthError) {
+    debugAuthError.textContent = "";
+    debugAuthError.hidden = true;
+  }
+  debugAuthOverlay.hidden = true;
+}
+
+function enableDebugMode() {
+  debugModeActive = true;
+  debugPanelOpen = true;
+  if (uiState === "playing" || uiState === "paused" || uiState === "question" || uiState === "math") {
+    currentRunTaintedByDebug = true;
+  }
+  syncDebugPanelTranslations();
+  syncDebugUi();
+  renderTitleLevelGrid();
+  showToast(t("debugUnlockedToast"), 3200);
+}
+
+function disableDebugMode() {
+  debugModeActive = false;
+  debugPanelOpen = false;
+  debugInvulnerable = false;
+  debugSpeedMultiplier = 1.0;
+  debugFreeFly = false;
+  debugShowHitboxes = false;
+  engine.setDebugInvulnerable(false);
+  engine.setDebugSpeedMultiplier(1.0);
+  engine.setDebugFreeFly(false);
+  engine.setDebugShowHitboxes(false);
+  clampSelectionToRealProgress();
+  syncDebugUi();
+  renderTitleLevelGrid();
+  if (uiState === "title") {
+    const { world, levelCfg } = getCurrentWorldAndLevel();
+    engine.loadLevel(levelCfg.grammarLevel, buildWorldCourseOptions(world, levelCfg));
+  }
+  showToast(t("debugDisabledToast"), 3000);
 }
 
 function applyStaticTranslations() {
@@ -541,6 +882,8 @@ function applyStaticTranslations() {
   if (descMeta) descMeta.setAttribute("content", t("pageDesc"));
 
   if (titlePremise) titlePremise.textContent = t("titlePremise");
+  if (worldMapTitle) worldMapTitle.textContent = t("worldMapTitle");
+  if (worldMapHint) worldMapHint.textContent = t("worldMapHint");
   if (titleAvatarLabel) titleAvatarLabel.textContent = t("runnerBtn");
   if (titleControlsHint) titleControlsHint.textContent = t("controlsHint");
   if (titleLangSwitch) titleLangSwitch.innerHTML = renderLangSwitchHtml("title-lang");
@@ -557,7 +900,14 @@ function applyStaticTranslations() {
   if (unstuckBtn) unstuckBtn.title = t("autoHudTitle");
   if (unstuckText) unstuckText.textContent = t("autoHudBtn");
   if (muteBtn) muteBtn.title = t("muteTitle");
+  if (muteText) muteText.textContent = t("muteTitle");
   if (hudPauseBtn) hudPauseBtn.title = t("pauseTitle");
+  if (hudPauseText) hudPauseText.textContent = t("hudPauseRowLabel");
+  if (hudSettingsBtn) {
+    hudSettingsBtn.title = t("hudSettingsTitle");
+    hudSettingsBtn.setAttribute("aria-label", t("hudSettingsBtn"));
+  }
+  syncUnlockedSkinUi();
 
   if (mobileMathBtn) mobileMathBtn.setAttribute("aria-label", t("mobileMathAria"));
   if (mobileSprintBtn) mobileSprintBtn.textContent = t("mobileSprintLabel");
@@ -573,11 +923,12 @@ function applyStaticTranslations() {
 
   const course = engine?.getCurrentCourse?.();
   if (course) {
+    const worldLabel = course.worldId ? `${t(getWorldById(course.worldId).nameKey)} · ` : "";
     if (hudLevelLabel) {
-      hudLevelLabel.textContent = `${t("lvlShort", { level: course.level })} · ${course.title}`;
+      hudLevelLabel.textContent = `${worldLabel}${t("lvlShort", { level: course.level })} · ${course.title}`;
     }
     if (pauseLevelTitle) {
-      pauseLevelTitle.textContent = `${t("levelWord", { level: course.level })} · ${course.title}`;
+      pauseLevelTitle.textContent = `${worldLabel}${t("levelWord", { level: course.level })} · ${course.title}`;
     }
   }
   trackMarkers.forEach((m, idx) => {
@@ -587,6 +938,8 @@ function applyStaticTranslations() {
   syncTitleHeader();
   syncComboPill();
   syncSlapUi(engine?.isSlapEnabled?.() ?? true, 0);
+  syncDebugPanelTranslations();
+  syncDebugUi();
   renderTitleLevelGrid();
   engine?.refreshLocalizedTextures?.();
 
@@ -606,9 +959,19 @@ function applyStaticTranslations() {
   syncHostRoundBar();
 }
 
-function startCourseRun(levelNum = selectedLevel) {
+function startCourseRun(levelNum = selectedLevel, opts = {}) {
   clearTntTimer();
-  selectedLevel = Math.max(1, Math.min(stations.length || 7, levelNum));
+  const useWorldTheme = opts.useWorldTheme !== false;
+  let worldOptions = null;
+  if (useWorldTheme) {
+    const { world, levelCfg } = getCurrentWorldAndLevel();
+    selectedLevel = levelCfg.grammarLevel;
+    worldOptions = buildWorldCourseOptions(world, levelCfg);
+  } else {
+    selectedLevel = Math.max(1, Math.min(stations.length || 7, levelNum));
+  }
+
+  currentRunTaintedByDebug = debugModeActive;
   answersByTask = {};
   activeQuestion = null;
   activeMathQuestion = null;
@@ -628,7 +991,7 @@ function startCourseRun(levelNum = selectedLevel) {
   if (vocabBanner) vocabBanner.hidden = true;
   if (worldPromptBanner) worldPromptBanner.hidden = true;
 
-  engine.loadLevel(selectedLevel);
+  engine.loadLevel(selectedLevel, worldOptions);
   engine.setMasteryPendingCount(0);
   const course = engine.getCurrentCourse();
   const totalGates = course?.gates?.length || 10;
@@ -637,14 +1000,29 @@ function startCourseRun(levelNum = selectedLevel) {
   syncGatePips();
   syncComboPill();
 
+  const worldPrefix = course?.worldId ? `${t(getWorldById(course.worldId).nameKey)} · ` : "";
   if (hudLevelLabel && course) {
-    hudLevelLabel.textContent = `${t("lvlShort", { level: course.level })} · ${course.title}`;
+    hudLevelLabel.textContent = `${worldPrefix}${t("lvlShort", { level: course.level })} · ${course.title}`;
   }
   if (pauseLevelTitle && course) {
-    pauseLevelTitle.textContent = `${t("levelWord", { level: course.level })} · ${course.title}`;
+    pauseLevelTitle.textContent = `${worldPrefix}${t("levelWord", { level: course.level })} · ${course.title}`;
   }
   setUiState("playing");
   soundFX.ensureCtx();
+}
+
+function startWorldRun(worldId, levelIndex) {
+  const world = getWorldById(worldId);
+  const lvl = getWorldLevel(world.id, levelIndex);
+  selectedWorldId = world.id;
+  selectedWorldLevelIndex = lvl.index;
+  selectedLevel = lvl.grammarLevel;
+  renderTitleLevelGrid();
+  syncDebugUi();
+  startCourseRun(lvl.grammarLevel, { useWorldTheme: true });
+  if (debugFreeFly) {
+    engine.recenterFreeFly?.();
+  }
 }
 
 // ---------------- Synchronized Classroom Lobby, Host Round Bar & Early-Finisher Spectator Lounge ----------------
@@ -1172,7 +1550,7 @@ function applyClassroomRoundState(round, serverNow = Date.now(), room = null) {
       activeStartedRoundNumber = round.roundNumber;
       if (classroomDialog?.open) classroomDialog.close();
       if (avatarDialog?.open) avatarDialog.close();
-      startCourseRun(targetLvl);
+      startCourseRun(targetLvl, { useWorldTheme: false });
     }
     syncHostRoundBar();
     tickSynchronizedRoundClock();
@@ -1790,6 +2168,11 @@ function renderResultsOverlay() {
     station,
     tntDefusedCount,
     vocabCollectedCount,
+    isDebugRun,
+    newBestTime,
+    nextWorldTarget,
+    worldName,
+    worldLevelName,
   } = lastResultsSummary;
   const starsStr = stars > 0 ? "★".repeat(stars) + "☆".repeat(3 - stars) : "☆☆☆";
 
@@ -1818,14 +2201,19 @@ function renderResultsOverlay() {
     `
     : `<div class="mistake-perfect-banner">${escapeHtml(t("mistakeReviewPerfect", { total: totalTasks }))}</div>`;
 
+  const eyebrowText = worldName && worldLevelName
+    ? `${worldName} · ${worldLevelName} · ${station.title}`
+    : `${t("levelWord", { level: station.level })} · ${station.title}`;
+
   resultsCard.innerHTML = `
-    <div class="cl-eyebrow">${escapeHtml(t("levelWord", { level: station.level }))} &middot; ${escapeHtml(station.title)}</div>
+    <div class="cl-eyebrow">${escapeHtml(eyebrowText)}</div>
     <div class="gr-stars ${passed ? "" : "is-retry"}">${starsStr}</div>
+    ${isDebugRun ? `<div class="results-debug-note">${escapeHtml(t("debugBestTimeIgnored"))}</div>` : ""}
     <h2 class="gr-summary-title">
       ${escapeHtml(
         passed
-          ? nextStation
-            ? t("courseClearTitle", { next: nextStation.level })
+          ? nextWorldTarget || nextStation
+            ? t("courseClearTitle", { next: nextWorldTarget ? nextWorldTarget.levelIndex : nextStation.level })
             : t("allCoursesDoneTitle")
           : t("scoreLowTitle"),
       )}
@@ -1833,7 +2221,7 @@ function renderResultsOverlay() {
     <p class="gr-summary-sub">
       ${escapeHtml(
         passed
-          ? t("crossCrownSub", { correct: correctCount, total: totalTasks })
+          ? `${t("crossCrownSub", { correct: correctCount, total: totalTasks })}${newBestTime ? ` · ${t("worldNewBestTimeBadge")}` : ""}`
           : t("scoreLowSub", {
               correct: correctCount,
               total: totalTasks,
@@ -1880,9 +2268,11 @@ function renderResultsOverlay() {
             ? `<button type="button" class="start-run-btn" data-res-back-podium>${escapeHtml(t("roundEndedTitle"))}</button>`
             : `
               ${
-                passed && nextStation
-                  ? `<button type="button" class="start-run-btn" data-start="true" data-res-next="${nextStation.level}">${escapeHtml(t("nextLevelBtn", { level: nextStation.level, title: nextStation.title }))}</button>`
-                  : `<button type="button" class="start-run-btn" data-start="true" data-res-retry>${escapeHtml(t("runAgainBtn", { level: station.level }))}</button>`
+                passed && nextWorldTarget
+                  ? `<button type="button" class="start-run-btn" data-start="true" data-res-next-world="${escapeHtml(nextWorldTarget.worldId)}" data-res-next-lvl="${nextWorldTarget.levelIndex}">${escapeHtml(`${t(getWorldById(nextWorldTarget.worldId).nameKey)} · ${t(getWorldLevel(nextWorldTarget.worldId, nextWorldTarget.levelIndex).nameKey)}`)}</button>`
+                  : passed && nextStation
+                    ? `<button type="button" class="start-run-btn" data-start="true" data-res-next="${nextStation.level}">${escapeHtml(t("nextLevelBtn", { level: nextStation.level, title: nextStation.title }))}</button>`
+                    : `<button type="button" class="start-run-btn" data-start="true" data-res-retry>${escapeHtml(t("runAgainBtn", { level: station.level }))}</button>`
               }
               <button type="button" class="cl-btn cl-btn-secondary cl-btn-lg" data-res-title>
                 ${escapeHtml(t("levelSelectBtn"))}
@@ -1899,6 +2289,7 @@ async function handleFinishComplete(runSummary) {
 
   const inRunningClassRound =
     classroomCtrl?.isJoinedPlayer?.() && currentRoundState?.phase === "running";
+  const isDebugRun = Boolean(debugModeActive || currentRunTaintedByDebug || runSummary?.debugSkipped);
 
   resultsViewMode = inRunningClassRound ? "own_mid_round" : "solo";
   resultsCard.innerHTML = `
@@ -1907,7 +2298,9 @@ async function handleFinishComplete(runSummary) {
   `;
   setUiState("gameover");
 
-  const res = await classroomCtrl.submitCourseCompletion(station.id, answersByTask);
+  const res = isDebugRun
+    ? null
+    : await classroomCtrl.submitCourseCompletion(station.id, answersByTask);
   const ev = res?.ok ? res.evaluation : null;
   const passed = ev ? ev.passed : true;
   const stars = ev ? ev.stars : 3;
@@ -1916,6 +2309,30 @@ async function handleFinishComplete(runSummary) {
   const totalTasks = ev ? ev.totalTasks : fallbackTotal;
   const nextStation = stations.find((s) => s.level === station.level + 1) || null;
   const snap = engine.getSnapshot();
+
+  const course = engine.getCurrentCourse();
+  const activeWorldId = course?.worldId || selectedWorldId;
+  const { world, levelCfg } = {
+    world: getWorldById(activeWorldId),
+    levelCfg: getWorldLevel(activeWorldId, selectedWorldLevelIndex),
+  };
+
+  let newBestTime = false;
+  let nextWorldTarget = course?.worldId ? getNextWorldLevel(world.id, levelCfg.index) : null;
+  if (course?.worldId) {
+    const clearRes = recordWorldLevelClear(worldProgress, world.id, levelCfg.index, runSummary.elapsedSec, {
+      passed,
+      isDebugRun,
+    });
+    if (!isDebugRun && clearRes.updated) {
+      worldProgress = saveWorldProgress(undefined, clearRes.progress);
+      newBestTime = clearRes.newBestTime;
+      if (clearRes.unlockedNext) {
+        const uw = getWorldById(clearRes.unlockedNext.worldId);
+        showToast(t("worldUnlockedNextToast", { world: t(uw.nameKey), lvl: clearRes.unlockedNext.levelIndex }), 3200);
+      }
+    }
+  }
 
   if (passed) soundFX.playVictory();
   else soundFX.playRetry();
@@ -1933,6 +2350,11 @@ async function handleFinishComplete(runSummary) {
     station,
     tntDefusedCount: snap.tntDefusedCount || 0,
     vocabCollectedCount: snap.vocabCollectedCount || 0,
+    isDebugRun,
+    newBestTime,
+    nextWorldTarget,
+    worldName: course?.worldId ? t(world.nameKey) : null,
+    worldLevelName: course?.worldId ? t(levelCfg.nameKey) : null,
   };
 
   if (inRunningClassRound && currentRoundState?.phase === "running") {
@@ -1954,7 +2376,7 @@ async function handleFinishComplete(runSummary) {
 }
 
 async function handleReachFinishCrown(runSummary) {
-  if (unmasteredGateIndices.length > 0) {
+  if (unmasteredGateIndices.length > 0 && !debugModeActive && !runSummary?.debugSkipped) {
     pendingFinishSummary = runSummary;
     showToast(t("toastMasteryStart", { count: unmasteredGateIndices.length }), 2800);
     openNextMasteryTrialQuestion();
@@ -1969,11 +2391,12 @@ let mpClient = null;
 
 const engine = createRunnerEngine(worldCanvas, {
   onCourseLoaded(course) {
+    const worldPrefix = course?.worldId ? `${t(getWorldById(course.worldId).nameKey)} · ` : "";
     if (hudLevelLabel && course) {
-      hudLevelLabel.textContent = `${t("lvlShort", { level: course.level })} · ${course.title}`;
+      hudLevelLabel.textContent = `${worldPrefix}${t("lvlShort", { level: course.level })} · ${course.title}`;
     }
     if (pauseLevelTitle && course) {
-      pauseLevelTitle.textContent = `${t("levelWord", { level: course.level })} · ${course.title}`;
+      pauseLevelTitle.textContent = `${worldPrefix}${t("levelWord", { level: course.level })} · ${course.title}`;
     }
     if (course?.gates) {
       buildGateHudElements(course);
@@ -1995,6 +2418,9 @@ const engine = createRunnerEngine(worldCanvas, {
     }
     if (hudStars) {
       hudStars.textContent = `${info.starsCollected}`;
+    }
+    if (debugFpsVal && typeof info.fps === "number") {
+      debugFpsVal.textContent = String(info.fps);
     }
     syncSlapUi(info.slapEnabled !== false, info.slapCooldownFrac || 0);
     syncStaminaUi(info.stamina, info.staminaOvercharge, info.sprinting);
@@ -2352,15 +2778,40 @@ function updateOnlineCount(count) {
 
 // ---------------- Event Listeners ----------------
 
-titleLevelGrid?.addEventListener("click", (e) => {
-  const btn = e.target instanceof Element ? e.target.closest("[data-level-select]") : null;
-  if (!btn || btn.hasAttribute("disabled")) return;
-  const lvl = Number(btn.getAttribute("data-level-select"));
-  if (Number.isInteger(lvl)) {
-    selectedLevel = lvl;
-    engine.loadLevel(lvl);
-    renderTitleLevelGrid();
+worldCardGrid?.addEventListener("click", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest("[data-world-select]") : null;
+  if (!btn) return;
+  const worldId = btn.getAttribute("data-world-select");
+  if (!worldId) return;
+  selectedWorldId = worldId;
+  const world = getWorldById(worldId);
+  if (!isWorldLevelUnlocked(worldProgress, world.id, selectedWorldLevelIndex, debugModeActive)) {
+    selectedWorldLevelIndex = Math.max(1, Math.min(world.levels.length, worldProgress.unlockedByWorld?.[world.id] || 1));
   }
+  const lvlCfg = getWorldLevel(world.id, selectedWorldLevelIndex);
+  selectedLevel = lvlCfg.grammarLevel;
+  if (isWorldLevelUnlocked(worldProgress, world.id, lvlCfg.index, debugModeActive)) {
+    engine.loadLevel(lvlCfg.grammarLevel, buildWorldCourseOptions(world, lvlCfg));
+  }
+  renderTitleLevelGrid();
+  syncDebugUi();
+});
+
+titleLevelGrid?.addEventListener("click", (e) => {
+  const btn = e.target instanceof Element ? e.target.closest("[data-world-level-select]") : null;
+  if (!btn) return;
+  const lvlIdx = Number(btn.getAttribute("data-world-level-select"));
+  if (!Number.isInteger(lvlIdx)) return;
+  if (btn.hasAttribute("disabled") || !isWorldLevelUnlocked(worldProgress, selectedWorldId, lvlIdx, debugModeActive)) {
+    showToast(t("worldLevelLockedToast"), 2400);
+    return;
+  }
+  selectedWorldLevelIndex = lvlIdx;
+  const { world, levelCfg } = getCurrentWorldAndLevel();
+  selectedLevel = levelCfg.grammarLevel;
+  engine.loadLevel(levelCfg.grammarLevel, buildWorldCourseOptions(world, levelCfg));
+  renderTitleLevelGrid();
+  syncDebugUi();
 });
 
 startRunBtn?.addEventListener("click", () => {
@@ -2368,8 +2819,193 @@ startRunBtn?.addEventListener("click", () => {
     applyClassroomRoundState(currentRoundState, Date.now(), classroomCtrl.getActiveRoom());
     return;
   }
-  startCourseRun(selectedLevel);
+  if (!isWorldLevelUnlocked(worldProgress, selectedWorldId, selectedWorldLevelIndex, debugModeActive)) {
+    showToast(t("worldLevelLockedToast"), 2400);
+    return;
+  }
+  startCourseRun(selectedLevel, { useWorldTheme: true });
 });
+
+// Debug Mode & Secret Skin Code Event Listeners
+debugAuthForm?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const pw = debugAuthInput?.value ?? "";
+  if (verifyDebugPassword(pw)) {
+    closeDebugAuthModal();
+    enableDebugMode();
+  } else if (verifySkinUnlockCode(pw) === SETSNA_SUPERMOTO_SKIN_ID) {
+    closeDebugAuthModal();
+    unlockAndEquipSetsnaSkin();
+  } else {
+    if (debugAuthInput) debugAuthInput.value = "";
+    if (debugAuthError) {
+      debugAuthError.textContent = t("debugAuthError");
+      debugAuthError.hidden = false;
+    }
+    debugAuthInput?.focus();
+  }
+});
+
+debugCodeForm?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const code = debugCodeInput?.value ?? "";
+  if (verifySkinUnlockCode(code) === SETSNA_SUPERMOTO_SKIN_ID) {
+    if (debugCodeInput) debugCodeInput.value = "";
+    unlockAndEquipSetsnaSkin();
+  } else if (verifyDebugPassword(code)) {
+    if (debugCodeInput) debugCodeInput.value = "";
+    enableDebugMode();
+  } else {
+    showToast(t("devCodeInvalidToast"), 2200);
+  }
+});
+
+function handleSetsnaSkinToggle() {
+  if (!isSkinUnlocked(SETSNA_SUPERMOTO_SKIN_ID)) return;
+  const cur = engine.getLocalAppearance();
+  const nextSkin = cur?.specialSkin === SETSNA_SUPERMOTO_SKIN_ID ? "" : SETSNA_SUPERMOTO_SKIN_ID;
+  equipSpecialSkin(nextSkin);
+  closeHudSettingsMenu();
+}
+
+hudSkinToggleBtn?.addEventListener("click", handleSetsnaSkinToggle);
+debugSkinToggleBtn?.addEventListener("click", handleSetsnaSkinToggle);
+
+hudSettingsBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  setHudSettingsOpen(!hudSettingsOpen);
+});
+
+hudSettingsMenu?.addEventListener("click", (e) => {
+  const item = e.target instanceof Element ? e.target.closest(".hud-menu-item") : null;
+  if (item && item.id !== "mute-btn") {
+    closeHudSettingsMenu();
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (!hudSettingsOpen) return;
+  const target = e.target instanceof Node ? e.target : null;
+  if (target && !hudSettingsMenu?.contains(target) && !hudSettingsBtn?.contains(target)) {
+    closeHudSettingsMenu();
+  }
+});
+
+debugAuthCancel?.addEventListener("click", () => {
+  closeDebugAuthModal();
+});
+
+debugAuthOverlay?.addEventListener("click", (e) => {
+  if (e.target === debugAuthOverlay) closeDebugAuthModal();
+});
+
+debugBadgePanelBtn?.addEventListener("click", () => {
+  if (!debugModeActive) return;
+  debugPanelOpen = !debugPanelOpen;
+  syncDebugUi();
+});
+
+debugPanelClose?.addEventListener("click", () => {
+  debugPanelOpen = false;
+  syncDebugUi();
+});
+
+debugBadgeOffBtn?.addEventListener("click", () => {
+  disableDebugMode();
+});
+
+debugDisableBtn?.addEventListener("click", () => {
+  disableDebugMode();
+});
+
+debugWorldSelect?.addEventListener("change", () => {
+  const world = getWorldById(debugWorldSelect.value);
+  if (debugLevelSelect) {
+    debugLevelSelect.innerHTML = world.levels
+      .map((l) => `<option value="${l.index}">${escapeHtml(t(l.nameKey))}</option>`)
+      .join("");
+  }
+});
+
+function handleDebugWrenchClick() {
+  if (!debugModeActive) {
+    openDebugAuthModal();
+  } else {
+    debugPanelOpen = !debugPanelOpen;
+    syncDebugUi();
+  }
+}
+
+titleDebugBtn?.addEventListener("click", handleDebugWrenchClick);
+hudDebugBtn?.addEventListener("click", handleDebugWrenchClick);
+
+debugQuickWorlds?.addEventListener("click", (e) => {
+  if (!debugModeActive) return;
+  const target = e.target instanceof Element ? e.target.closest("[data-debug-world-jump]") : null;
+  if (!target) return;
+  const wId = target.getAttribute("data-debug-world-jump");
+  if (!wId) return;
+  const world = getWorldById(wId);
+  const nextLvl = Math.min(selectedWorldLevelIndex || 1, world.levels.length);
+  startWorldRun(world.id, nextLvl);
+});
+
+debugJumpBtn?.addEventListener("click", () => {
+  if (!debugModeActive) return;
+  const wId = debugWorldSelect?.value || selectedWorldId;
+  const lIdx = Number(debugLevelSelect?.value) || 1;
+  startWorldRun(wId, lIdx);
+});
+
+debugInvulnToggle?.addEventListener("change", () => {
+  if (!debugModeActive) return;
+  debugInvulnerable = Boolean(debugInvulnToggle.checked);
+  engine.setDebugInvulnerable(debugInvulnerable);
+});
+
+debugFreeflyToggle?.addEventListener("change", () => {
+  if (!debugModeActive) return;
+  debugFreeFly = Boolean(debugFreeflyToggle.checked);
+  engine.setDebugFreeFly(debugFreeFly);
+  syncDebugUi();
+});
+
+debugHitboxToggle?.addEventListener("change", () => {
+  if (!debugModeActive) return;
+  debugShowHitboxes = Boolean(debugHitboxToggle.checked);
+  engine.setDebugShowHitboxes(debugShowHitboxes);
+});
+
+debugSpeedSlider?.addEventListener("input", () => {
+  if (!debugModeActive) return;
+  debugSpeedMultiplier = Math.max(0.5, Math.min(3.0, Number(debugSpeedSlider.value) || 1.0));
+  if (debugSpeedVal) debugSpeedVal.textContent = `${debugSpeedMultiplier.toFixed(1)}x`;
+  engine.setDebugSpeedMultiplier(debugSpeedMultiplier);
+});
+
+debugCheckpointBtn?.addEventListener("click", () => {
+  if (!debugModeActive) return;
+  engine.setDebugCheckpointHere();
+  showToast(t("debugCheckpointSavedToast"), 2200);
+});
+
+debugSkipBtn?.addEventListener("click", () => {
+  if (!debugModeActive) return;
+  currentRunTaintedByDebug = true;
+  if (uiState !== "playing") {
+    setUiState("playing");
+  }
+  engine.skipLevelDebug();
+});
+
+setInterval(() => {
+  if (debugModeActive && debugPanelOpen && debugFpsVal) {
+    const stats = engine.getDebugStats?.();
+    if (stats && typeof stats.fps === "number") {
+      debugFpsVal.textContent = String(stats.fps);
+    }
+  }
+}, 250);
 
 // Floating Host Round Bar Listeners
 hostRoundBar?.addEventListener("input", (e) => {
@@ -2679,6 +3315,15 @@ resultsCard?.addEventListener("click", (e) => {
     return;
   }
 
+  const nextWorldBtn = target.closest("[data-res-next-world]");
+  if (nextWorldBtn) {
+    const nwId = nextWorldBtn.getAttribute("data-res-next-world");
+    const nlIdx = Number(nextWorldBtn.getAttribute("data-res-next-lvl"));
+    if (nwId && Number.isInteger(nlIdx)) {
+      startWorldRun(nwId, nlIdx);
+      return;
+    }
+  }
   const nextBtn = target.closest("[data-res-next]");
   if (nextBtn) {
     const nextLvl = Number(nextBtn.getAttribute("data-res-next"));
@@ -2697,8 +3342,29 @@ resultsCard?.addEventListener("click", (e) => {
   }
 });
 
-// Keyboard Shortcuts for Title, Gate Answers (1-4 / Enter), Math Refill (X / 1-4), Pause (Esc / P), Mute (M)
+// Keyboard Shortcuts for Debug Gate (Ctrl+Shift+D), Title, Gate Answers (1-4 / Enter), Math Refill (X / 1-4), Pause (Esc / P), Mute (M)
 window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "KeyD" && !e.repeat) {
+    e.preventDefault();
+    if (debugAuthOverlay && !debugAuthOverlay.hidden) {
+      closeDebugAuthModal();
+    } else if (!debugModeActive) {
+      openDebugAuthModal();
+    } else {
+      debugPanelOpen = !debugPanelOpen;
+      syncDebugUi();
+    }
+    return;
+  }
+
+  if (debugAuthOverlay && !debugAuthOverlay.hidden) {
+    if (e.code === "Escape") {
+      e.preventDefault();
+      closeDebugAuthModal();
+    }
+    return;
+  }
+
   const tag = e.target instanceof Element ? e.target.tagName : "";
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   if (avatarDialog?.open || classroomDialog?.open) return;
@@ -2710,9 +3376,10 @@ window.addEventListener("keydown", (e) => {
   }
 
   if (uiState === "title") {
+    if (debugFreeFly) return;
     if (e.code === "Enter" || e.code === "Space") {
       e.preventDefault();
-      startCourseRun(selectedLevel);
+      startCourseRun(selectedLevel, { useWorldTheme: true });
     }
     return;
   }
@@ -2774,6 +3441,10 @@ window.addEventListener("keydown", (e) => {
 
   if (uiState === "playing" && (e.code === "Escape" || e.code === "KeyP") && !e.repeat) {
     e.preventDefault();
+    if (hudSettingsOpen) {
+      closeHudSettingsMenu();
+      return;
+    }
     setUiState("paused");
     return;
   }
@@ -2991,16 +3662,18 @@ async function boot() {
   syncAvatarSwatchDot(engine.getLocalAppearance());
   const loadedStations = await classroomCtrl.init({ initialJoinCode });
   stations = Array.isArray(loadedStations) && loadedStations.length ? loadedStations : [];
-  const prog = classroomCtrl.getProgressState();
-  selectedLevel = Math.min(stations.length || 7, Math.max(1, prog.unlockedLevel || 1));
+  worldProgress = loadWorldProgress();
+  clampSelectionToRealProgress();
+  const { world, levelCfg } = getCurrentWorldAndLevel();
+  selectedLevel = levelCfg.grammarLevel;
   renderTitleLevelGrid();
-  engine.loadLevel(selectedLevel);
+  engine.loadLevel(levelCfg.grammarLevel, buildWorldCourseOptions(world, levelCfg));
 
   const roomRound = classroomCtrl.getRoomRoundState();
   if (classroomCtrl.isInClassroom() && roomRound) {
     applyClassroomRoundState(roomRound, Date.now(), classroomCtrl.getActiveRoom());
   } else if (autoStartParam) {
-    startCourseRun(selectedLevel);
+    startCourseRun(selectedLevel, { useWorldTheme: true });
   } else {
     setUiState("title");
   }

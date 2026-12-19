@@ -18,6 +18,8 @@ export interface CourseTheme {
   skyHorizon: string;
   fogColor: string;
   waterColor: string;
+  fogNear?: number;
+  fogFar?: number;
   trackMain: string;
   trackTrim: string;
   trackAlt: string;
@@ -89,7 +91,11 @@ export interface CourseObstacle {
     | "jumppad"
     | "piston"
     | "spike_trap"
-    | "laser_trap";
+    | "laser_trap"
+    | "dart_trap"
+    | "falling_icicle"
+    | "flame_jet"
+    | "crushing_slab";
   x: number;
   y: number;
   z: number;
@@ -130,6 +136,9 @@ export interface CourseObstacle {
   laserHeight?: number;
   sweepAmp?: number;
   sweepSpeed?: number;
+  // Biome trap props (dart_trap / falling_icicle / flame_jet / crushing_slab)
+  dropHeight?: number;
+  projectileSpeed?: number;
 }
 
 export interface CourseEnemy {
@@ -146,6 +155,9 @@ export interface CourseEnemy {
   radius: number;
   height: number;
   knockForce: number;
+  isBoss?: boolean;
+  bossNameKey?: string;
+  bossScale?: number;
 }
 
 export interface CourseCollectible {
@@ -269,6 +281,10 @@ export interface CourseClimbZone {
   yaw: number;
   length: number;
   corridorWidth: number;
+  biome?: string;
+  variant?: string;
+  difficultyTier?: number;
+  accentColor?: string;
 }
 
 export interface CourseWall {
@@ -284,6 +300,66 @@ export interface CourseWall {
   colorOverride?: string;
 }
 
+export interface CourseSideWall {
+  id: string;
+  hostPlatformId: string;
+  kind: "curb" | "cliff" | "ramp_bank" | "skirt";
+  side: -1 | 1;
+  x: number;
+  y: number; // collider bottom Y
+  z: number;
+  width: number;
+  length: number;
+  height: number; // collider height above y
+  yaw: number;
+  hostY: number;
+  riseAbove: number;
+  hasPalisade?: boolean;
+  isFinish?: boolean;
+  isCorner?: boolean;
+  outerDist?: number;
+  slopeAngle?: number;
+  midY?: number;
+  solid: boolean;
+}
+
+export interface CourseVine {
+  id: string;
+  pivotX: number;
+  pivotY: number;
+  pivotZ: number;
+  yaw: number;
+  length: number;
+  swingAmp: number;
+  swingSpeed: number;
+  phase: number;
+  spanWidth: number;
+}
+
+export interface WorldBossSpec {
+  id: string;
+  nameKey?: string;
+  enemyKind: "patrol_bot" | "charger_beetle" | "hopper_slime" | "roller_golem";
+  speed?: number;
+  radius?: number;
+  height?: number;
+  knockForce?: number;
+  scale?: number;
+}
+
+export interface WorldCourseOptions {
+  worldId?: string;
+  worldLevelId?: string;
+  levelIndex?: number;
+  musicSlot?: string;
+  obstacleSet?: string[];
+  length?: number;
+  checkpoints?: number;
+  difficulty?: number;
+  boss?: WorldBossSpec | null;
+  themeOverride?: Partial<CourseTheme>;
+}
+
 export interface RunnerCourse {
   level: number;
   stationId: string;
@@ -293,6 +369,11 @@ export interface RunnerCourse {
   topicEn: string;
   isHardcore: boolean;
   tntCountdownSec: number;
+  worldId?: string;
+  worldLevelId?: string;
+  musicSlot?: string;
+  obstacleSet?: string[];
+  boss?: WorldBossSpec | null;
   theme: CourseTheme;
   spawn: { x: number; y: number; z: number; yaw: number };
   finish: { x: number; y: number; z: number; yaw: number; width: number };
@@ -300,6 +381,7 @@ export interface RunnerCourse {
   waypoints: CourseWaypoint[];
   platforms: CoursePlatform[];
   walls: CourseWall[];
+  sideWalls: CourseSideWall[];
   obstacles: CourseObstacle[];
   enemies: CourseEnemy[];
   gates: CourseQuestionGate[];
@@ -309,6 +391,7 @@ export interface RunnerCourse {
   collectibles: CourseCollectible[];
   tntCrates: CourseTntCrate[];
   vocabOrbs: CourseVocabOrb[];
+  vines: CourseVine[];
   voidY: number;
 }
 
@@ -561,6 +644,7 @@ class CourseBuilder {
   public readonly station: GrammarStationSpec;
   public readonly profile: LevelDifficultyProfile;
   public readonly speedScale: number;
+  public readonly worldOptions?: WorldCourseOptions;
   public readonly platforms: CoursePlatform[] = [];
   public readonly walls: CourseWall[] = [];
   public readonly obstacles: CourseObstacle[] = [];
@@ -572,6 +656,7 @@ class CourseBuilder {
   public readonly collectibles: CourseCollectible[] = [];
   public readonly tntCrates: CourseTntCrate[] = [];
   public readonly vocabOrbs: CourseVocabOrb[] = [];
+  public readonly vines: CourseVine[] = [];
   public readonly waypoints: CourseWaypoint[] = [];
 
   public x = 0;
@@ -581,10 +666,14 @@ class CourseBuilder {
   private cumDist = 0;
   private seq = 0;
 
-  constructor(level: number) {
+  constructor(level: number, worldOptions?: WorldCourseOptions) {
+    this.worldOptions = worldOptions;
     this.station = getStationForLevel(level);
     this.lvl = this.station.level;
-    this.profile = LEVEL_DIFFICULTY_PROFILES[this.lvl] || LEVEL_DIFFICULTY_PROFILES[1];
+    const diffLevel = worldOptions?.difficulty
+      ? Math.max(1, Math.min(7, Math.round(worldOptions.difficulty)))
+      : this.lvl;
+    this.profile = LEVEL_DIFFICULTY_PROFILES[diffLevel] || LEVEL_DIFFICULTY_PROFILES[1];
     this.speedScale = this.profile.speedScale;
     this.waypoints.push({ x: 0, y: 0, z: 0, yaw: 0, cumDist: 0 });
   }
@@ -882,319 +971,557 @@ class CourseBuilder {
     });
   }
 
+  /** Jungle / Ruins blowgun wall dart shooter firing poison/temple arrows horizontally across the lane. */
+  public addDartTrapAt(
+    cx: number,
+    y: number,
+    cz: number,
+    yaw: number,
+    opts?: {
+      side?: -1 | 1;
+      span?: number;
+      height?: number;
+      cyclePeriod?: number;
+      phase?: number;
+    },
+  ): void {
+    const period = Math.max(1.8, (opts?.cyclePeriod ?? 2.65) / Math.sqrt(this.speedScale));
+    this.obstacles.push({
+      id: this.uid("dart"),
+      kind: "dart_trap",
+      x: cx,
+      y,
+      z: cz,
+      yaw,
+      side: opts?.side ?? -1,
+      laserSpan: opts?.span ?? Math.max(10.0, this.profile.trackWidth),
+      laserHeight: opts?.height ?? 0.95,
+      cyclePeriod: period,
+      activeDuration: Math.min(period * 0.45, 0.92),
+      telegraphDuration: 0.58,
+      phase: opts?.phase ?? 0,
+      knockForce: 19.5 + (this.lvl - 1) * 0.8,
+    });
+  }
+
+  /** Ice Cave overhead crystal icicle that trembles, telegraphs on the ice below, plummets, and regrows. */
+  public addFallingIcicleAt(
+    cx: number,
+    y: number,
+    cz: number,
+    yaw: number,
+    opts?: {
+      dropHeight?: number;
+      radius?: number;
+      cyclePeriod?: number;
+      phase?: number;
+    },
+  ): void {
+    const period = Math.max(2.2, (opts?.cyclePeriod ?? 3.1) / Math.sqrt(this.speedScale));
+    this.obstacles.push({
+      id: this.uid("icicle"),
+      kind: "falling_icicle",
+      x: cx,
+      y,
+      z: cz,
+      yaw,
+      dropHeight: opts?.dropHeight ?? 8.6,
+      radius: opts?.radius ?? 1.45,
+      cyclePeriod: period,
+      activeDuration: 0.52,
+      telegraphDuration: 0.78,
+      phase: opts?.phase ?? 0,
+      knockForce: 18.0 + (this.lvl - 1) * 0.7,
+    });
+  }
+
+  /** Lava Volcano floor magma geyser erupting a tall roaring fire column on a readable rhythm. */
+  public addFlameJetAt(
+    cx: number,
+    y: number,
+    cz: number,
+    yaw: number,
+    opts?: {
+      height?: number;
+      radius?: number;
+      cyclePeriod?: number;
+      activeDuration?: number;
+      phase?: number;
+    },
+  ): void {
+    const period = Math.max(2.0, (opts?.cyclePeriod ?? 3.0) / Math.sqrt(this.speedScale));
+    this.obstacles.push({
+      id: this.uid("flame"),
+      kind: "flame_jet",
+      x: cx,
+      y,
+      z: cz,
+      yaw,
+      height: opts?.height ?? 5.4,
+      radius: opts?.radius ?? 1.75,
+      cyclePeriod: period,
+      activeDuration: opts?.activeDuration ?? Math.min(period * 0.36, 1.05),
+      telegraphDuration: 0.65,
+      phase: opts?.phase ?? 0,
+      knockForce: 21.5 + (this.lvl - 1) * 0.9,
+    });
+  }
+
+  /** Ruins heavy carved temple stone drop-block that trembles overhead and slams onto the path. */
+  public addCrushingSlabAt(
+    cx: number,
+    y: number,
+    cz: number,
+    yaw: number,
+    opts?: {
+      width?: number;
+      length?: number;
+      dropHeight?: number;
+      cyclePeriod?: number;
+      phase?: number;
+    },
+  ): void {
+    const period = Math.max(2.6, (opts?.cyclePeriod ?? 3.5) / Math.sqrt(this.speedScale));
+    this.obstacles.push({
+      id: this.uid("slab"),
+      kind: "crushing_slab",
+      x: cx,
+      y,
+      z: cz,
+      yaw,
+      width: opts?.width ?? 7.8,
+      length: opts?.length ?? 4.2,
+      height: 2.2,
+      dropHeight: opts?.dropHeight ?? 6.4,
+      cyclePeriod: period,
+      activeDuration: 0.65,
+      telegraphDuration: 0.8,
+      phase: opts?.phase ?? 0,
+      knockForce: 22.0 + (this.lvl - 1) * 0.8,
+    });
+  }
+
   /**
-   * Dead-Cells / Celeste-style Multi-Tier 2D Side-View Vertical Climbing Citadel!
-   * Transitions camera laterally so 20 classmates climb a wide switchback tower featuring
-   * trampolines, a 2D gliding shuttle platform, crumbling bridge, mid-climb checkpoint pad,
-   * twin wall-jump chimney (+ accessible Y-elevator route), ice rampart with hazards & TNT,
-   * then smoothly restores the 3D chase camera upon reaching the summit plaza.
+   * 4 Fundamentally Different, ~2x Longer (~115–138m), Harder 2D Side-View Climbing Worlds!
+   * - Jungle: Canopy stairs, wall blowgun dart traps, REAL playable 2D swinging vines, bamboo shuttles, mossy wall-jump chimney, totem crown!
+   * - Ice Cave: Slippery glacier slides, falling icicles, twin icy seesaws, frozen lift shaft, ice wall-jump chimney, crystal bridge!
+   * - Lava Volcano: Magma flame geyser catwalk, rapid crumbling basalt islands, diagonal lava shuttle, furnace wall-jump chimney, caldera gauntlet!
+   * - Ruins: Temple crushing slabs, dual dart-arrow columns, rising sandstone shaft, tall obelisk wall-jump chimney, apex sanctuary!
    */
-  public addVerticalClimbTower(riseTotal = 24.5): CoursePlatform {
+  public addVerticalClimbTower(
+    riseTotal = 34.0,
+    opts?: { biome?: string; variant?: string; difficultyTier?: number },
+  ): CoursePlatform {
     const startLanding = this.addStraight(10.0, 21.0, { gapBefore: 0 });
     const { fx, fz } = forwardVec(this.yaw);
     const anchorX = this.x;
     const anchorZ = this.z;
     const baseY = this.y;
-    const ledgeWidth = 13.0;
+
+    const biome = opts?.biome || this.worldOptions?.worldId || "default";
+    const worldLvlIdx = this.worldOptions?.levelIndex || 1;
+    const effectiveBiome =
+      biome === "jungle" || biome === "ice_cave" || biome === "lava_volcano" || biome === "ruins"
+        ? biome
+        : (["jungle", "ice_cave", "lava_volcano", "ruins"] as const)[(this.lvl - 1) % 4];
+
+    const variant =
+      opts?.variant ||
+      (effectiveBiome === "jungle"
+        ? worldLvlIdx === 1
+          ? "canopy_bounce"
+          : worldLvlIdx === 2
+            ? "vine_switchback"
+            : "totem_gauntlet"
+        : effectiveBiome === "ice_cave"
+          ? "ice_ascent"
+          : effectiveBiome === "lava_volcano"
+            ? "lava_crater"
+            : "ruins_spire");
+
+    const difficultyTier =
+      opts?.difficultyTier ??
+      (variant === "canopy_bounce"
+        ? 1
+        : variant === "vine_switchback"
+          ? 2
+          : variant === "totem_gauntlet"
+            ? 3
+            : variant === "ice_ascent"
+              ? 3 + worldLvlIdx
+              : variant === "lava_crater"
+                ? 5 + worldLvlIdx
+                : 7 + worldLvlIdx);
+
+    const biomeStyles: Record<
+      string,
+      { deck: string; wall: string; accent: string; alcove: string; cp: string }
+    > = {
+      canopy_bounce: { deck: "#4ea34e", wall: "#5e4328", accent: "#a3e635", alcove: "#fde047", cp: "#34d399" },
+      vine_switchback: { deck: "#357a49", wall: "#3a5c3c", accent: "#facc15", alcove: "#fef08a", cp: "#2dd4bf" },
+      totem_gauntlet: { deck: "#5f7056", wall: "#4e5c4a", accent: "#f59e0b", alcove: "#fbbf24", cp: "#22d3ee" },
+      ice_ascent: { deck: "#b7ecff", wall: "#1e3a5f", accent: "#7dd3fc", alcove: "#e0f2fe", cp: "#38bdf8" },
+      lava_crater: { deck: "#4b3030", wall: "#3b1d1d", accent: "#fb923c", alcove: "#fde047", cp: "#f97316" },
+      ruins_spire: { deck: "#b89b65", wall: "#635035", accent: "#34d399", alcove: "#fef3c7", cp: "#10b981" },
+    };
+    const st = biomeStyles[variant] || biomeStyles.canopy_bounce;
+
+    const ledgeWidth =
+      effectiveBiome === "jungle"
+        ? Math.max(11.4, 13.8 - (worldLvlIdx - 1) * 1.1)
+        : effectiveBiome === "ice_cave"
+          ? 12.2
+          : effectiveBiome === "lava_volcano"
+            ? 10.8
+            : 10.4;
+    const spdMul =
+      effectiveBiome === "jungle"
+        ? 0.94 + (worldLvlIdx - 1) * 0.14
+        : effectiveBiome === "ice_cave"
+          ? 1.18 + (worldLvlIdx - 1) * 0.08
+          : effectiveBiome === "lava_volcano"
+            ? 1.28 + (worldLvlIdx - 1) * 0.1
+            : 1.32 + (worldLvlIdx - 1) * 0.1;
+
     const atF = (f: number) => ({
       x: anchorX + fx * f,
       z: anchorZ + fz * f,
     });
-
-    // Stage 1: Entry Base Deck + Trampoline #1 (F: 0 .. 10.8, Y: baseY)
-    const p1 = atF(5.4);
-    this.platforms.push({
-      id: this.uid("climb1"),
-      kind: "static",
-      x: p1.x,
-      y: baseY,
-      z: p1.z,
-      width: ledgeWidth,
-      length: 10.8,
-      thickness: 1.5,
-      yaw: this.yaw,
-      colorOverride: "#cbd5e1",
-    });
-    const jp1 = atF(8.0);
-    this.obstacles.push({
-      id: this.uid("clpad1"),
-      kind: "jumppad",
-      x: jp1.x,
-      y: baseY,
-      z: jp1.z,
-      yaw: this.yaw,
-      width: 9.0,
-      length: 4.0,
-      jumpVy: 20.6,
-      forwardBoost: 6.4,
-    });
-    this.addStarRowOnSegment(atF(11.0).x, baseY + 3.2, atF(11.0).z, this.yaw, -1.5, 1.5, 2, 0);
-
-    // Stage 2 (Switchback Left): Upper Landing 2A -> 2D Forward Shuttle -> Crumbling Ledge -> Mid-Climb Checkpoint
-    // Positioned at F: 12.0 .. 23.0 so clpad1 (F: 6.0 .. 10.0) has unobstructed vertical headroom
-    const yTier2 = baseY + 5.6;
-    const p2a = atF(17.5);
-    this.platforms.push({
-      id: this.uid("climb2a"),
-      kind: "static",
-      x: p2a.x,
-      y: yTier2,
-      z: p2a.z,
-      width: ledgeWidth,
-      length: 11.0,
-      thickness: 1.4,
-      yaw: this.yaw,
-      colorOverride: "#cbd5e1",
-    });
-    this.addEnemyAt("hopper_slime", p2a.x, yTier2, p2a.z, this.yaw, {
-      patrolAxis: "forward",
-      patrolSpan: 3.6,
-      speed: 1.35,
-    });
-
-    // Moving 2D forward-axis shuttle bridging F: 1..8..10 at Y + 7.2
-    const pShuttle = atF(4.0);
-    this.platforms.push({
-      id: this.uid("clshuttle"),
-      kind: "moving",
-      x: pShuttle.x,
-      y: baseY + 7.2,
-      z: pShuttle.z,
-      width: ledgeWidth,
-      length: 7.8,
-      thickness: 1.25,
-      yaw: this.yaw,
-      moveAxis: "forward",
-      moveAmp: 3.8,
-      moveSpeed: 1.15 * this.speedScale,
-      movePhase: 0,
-    });
-    this.addStarAt(pShuttle.x, baseY + 7.6, pShuttle.z);
-    // Visual spinning warning below the shuttle chasm
-    this.addSpinnerAt(pShuttle.x, baseY + 3.6, pShuttle.z, 4.4, 1.45, 0.3);
-
-    // Crumbling bridge step 2B (F: -8.0 .. -1.5, Y + 8.6)
-    const pCrumb = atF(-4.75);
-    this.platforms.push({
-      id: this.uid("clcrumb"),
-      kind: "crumbling",
-      x: pCrumb.x,
-      y: baseY + 8.6,
-      z: pCrumb.z,
-      width: ledgeWidth,
-      length: 6.5,
-      thickness: 1.2,
-      yaw: this.yaw,
-      collapseDelay: 1.05,
-      respawnDelay: 2.0,
-    });
-
-    // Stage 3 Landing: Glowing Mid-Climb Checkpoint Pad (F: -19.5 .. -9.0, Y + 9.4)
-    const yMid = baseY + 9.4;
-    const pCp = atF(-14.25);
-    this.platforms.push({
-      id: this.uid("clcp"),
-      kind: "checkpoint",
-      midClimbCheckpoint: true,
-      x: pCp.x,
-      y: yMid,
-      z: pCp.z,
-      width: ledgeWidth,
-      length: 10.5,
-      thickness: 1.5,
-      yaw: this.yaw,
-      colorOverride: "#22d3ee",
-    });
-
-    // Accessible Left Vertical Y-Elevator Lift + High Bridge Balcony (F: -26.9 .. -19.9)
-    const pElev = atF(-23.4);
-    this.platforms.push({
-      id: this.uid("clelev"),
-      kind: "moving",
-      x: pElev.x,
-      y: baseY + 13.3,
-      z: pElev.z,
-      width: ledgeWidth,
-      length: 7.0,
-      thickness: 1.3,
-      yaw: this.yaw,
-      moveAxis: "y",
-      moveAmp: 3.85,
-      moveSpeed: 1.15 * this.speedScale,
-      movePhase: 0,
-    });
-
-    const yStage4 = baseY + 17.2;
-    const pHighLeft = atF(-14.5);
-    this.platforms.push({
-      id: this.uid("clhl"),
-      kind: "static",
-      x: pHighLeft.x,
-      y: yStage4,
-      z: pHighLeft.z,
-      width: ledgeWidth,
-      length: 8.0,
-      thickness: 1.4,
-      yaw: this.yaw,
-      colorOverride: "#cbd5e1",
-    });
-    const jpOverChimney = atF(-12.0);
-    this.obstacles.push({
-      id: this.uid("clpad_arch"),
-      kind: "jumppad",
-      x: jpOverChimney.x,
-      y: yStage4,
-      z: jpOverChimney.z,
-      yaw: this.yaw,
-      width: 9.0,
-      length: 3.8,
-      jumpVy: 15.8,
-      forwardBoost: 11.8,
-    });
-
-    // Fast Pro Route: Twin Wall-Jump Chimney (F = -8.8 and F = -1.2)
-    // Bottom starts at yMid + 2.35 so the 1.55m runner clears cleanly underneath onto the mid-climb checkpoint,
-    // while walls remain thick, fully solid on all sides/tops/undersides with zero phase-through!
-    const wLeft = atF(-8.8);
-    this.walls.push({
-      id: this.uid("clwL"),
-      x: wLeft.x,
-      y: yMid + 2.35,
-      z: wLeft.z,
-      yaw: this.yaw,
-      width: ledgeWidth,
-      length: 1.65,
-      height: 6.65,
-      wallJump: true,
-      colorOverride: "#334155",
-    });
-    const wRight = atF(-1.2);
-    this.walls.push({
-      id: this.uid("clwR"),
-      x: wRight.x,
-      y: yMid + 2.2,
-      z: wRight.z,
-      yaw: this.yaw,
-      width: ledgeWidth,
-      length: 1.65,
-      height: 5.0,
-      wallJump: true,
-      colorOverride: "#334155",
-    });
-
-    // (Open approach below F = -29..-10 so incoming runners have an unobstructed corridor into the 2D tower)
-
-    const wMid = atF(-5.0);
-    this.addStarAt(wMid.x, yMid + 3.1, wMid.z);
-    this.addStarAt(wMid.x, yMid + 5.3, wMid.z);
-    this.addStarAt(wMid.x, yMid + 7.5, wMid.z);
-
-    // Stage 4: Upper Ice Rampart (F: 0 .. 22.5, Y + 17.2) with Golem + TNT + Bonus Alcove + Summit Jump Pad
-    const pIce = atF(11.25);
-    const icePlat: CoursePlatform = {
-      id: this.uid("clice"),
-      kind: "ice",
-      x: pIce.x,
-      y: yStage4,
-      z: pIce.z,
-      width: ledgeWidth,
-      length: 22.5,
-      thickness: 1.45,
-      yaw: this.yaw,
-      friction: 0.2,
-      colorOverride: "#b7ecff",
+    const addPlat = (
+      tag: string,
+      kind: CoursePlatformKind,
+      fCenter: number,
+      y: number,
+      len: number,
+      extra?: Partial<CoursePlatform>,
+    ) => {
+      const pos = atF(fCenter);
+      const plat: CoursePlatform = {
+        id: this.uid(tag),
+        kind,
+        x: pos.x,
+        y,
+        z: pos.z,
+        width: ledgeWidth,
+        length: len,
+        thickness: 1.45,
+        yaw: this.yaw,
+        colorOverride: st.deck,
+        ...extra,
+      };
+      this.platforms.push(plat);
+      return plat;
     };
-    this.platforms.push(icePlat);
-    this.addEnemyAt("roller_golem", pIce.x, yStage4, pIce.z, this.yaw, {
-      patrolAxis: "forward",
-      patrolSpan: 5.2,
-      speed: 1.35 * this.profile.enemySpeedMul,
-    });
-    this.addTntCrateAt(icePlat, { lateral: -3.2, forward: -5.4 });
-    if (this.profile.lasersEnabled) {
-      const lPos = atF(14.5);
-      this.addLaserTrapAt(lPos.x, yStage4, lPos.z, this.yaw, {
-        laserMode: "pulse",
-        laserSpan: ledgeWidth - 1.2,
-        laserHeight: 0.78,
-        cyclePeriod: 3.1,
-        activeDuration: 1.35,
+    const addPad = (tag: string, fPos: number, y: number, jumpVy: number, forwardBoost: number) => {
+      const pos = atF(fPos);
+      this.obstacles.push({
+        id: this.uid(tag),
+        kind: "jumppad",
+        x: pos.x,
+        y,
+        z: pos.z,
+        yaw: this.yaw,
+        width: Math.min(8.8, ledgeWidth - 1.4),
+        length: 3.8,
+        jumpVy,
+        forwardBoost,
       });
-    }
-    if (this.profile.spikesEnabled && this.lvl >= 4) {
-      const spPos = atF(6.0);
-      this.addSpikeTrapAt(spPos.x, yStage4, spPos.z, this.yaw, {
-        width: ledgeWidth - 2.4,
-        length: 3.6,
-        phase: 0.9,
+    };
+    const addVine2D = (fPos: number, yPivot: number, len = 7.4, phase = 0) => {
+      const pos = atF(fPos);
+      this.vines.push({
+        id: this.uid("clvine"),
+        pivotX: pos.x,
+        pivotY: yPivot,
+        pivotZ: pos.z,
+        yaw: this.yaw,
+        length: len,
+        swingAmp: 0.42,
+        swingSpeed: 1.48 * Math.min(1.2, spdMul),
+        phase,
+        spanWidth: ledgeWidth + 3.2,
       });
+      this.addStarAt(pos.x, yPivot - len + 0.8, pos.z);
+    };
+
+    let minF = -30.0;
+    let maxF = 92.0;
+    let effectiveRise = Math.max(32.0, riseTotal);
+
+    if (effectiveBiome === "jungle") {
+      // ===== JUNGLE: Canopy Stairs + Blowgun Darts + REAL 2D Swinging Vines + Twin Chimney + Totem Crown =====
+      effectiveRise = 33.5 + (worldLvlIdx - 1) * 3.0;
+      minF = -26.0;
+      maxF = 98.0;
+
+      // Phase 1: Entry canopy bounce deck + poison dart shooter
+      addPlat("j_cl1", "static", 6.0, baseY, 12.0);
+      this.addDartTrapAt(atF(8.0).x, baseY, atF(8.0).z, this.yaw, { side: -1, span: ledgeWidth + 2, phase: 0.2 });
+      addPad("j_pad1", 10.2, baseY, 20.5, 7.6);
+
+      // Phase 2: Stepped tree-trunk landing + 2D swinging vine ravine!
+      const y2 = baseY + 6.4;
+      addPlat("j_cl2", "static", 20.5, y2, 11.0);
+      this.addEnemyAt("hopper_slime", atF(20.5).x, y2, atF(20.5).z, this.yaw, { patrolAxis: "forward", patrolSpan: 3.4, speed: 1.3 * spdMul });
+      addVine2D(31.5, y2 + 11.0, 7.4, 0);
+      addVine2D(42.5, y2 + 12.2, 7.4, 1.5);
+      if (worldLvlIdx >= 2) {
+        addVine2D(53.0, y2 + 13.0, 7.2, 2.9);
+      }
+
+      // Phase 3: Mid-Climb Checkpoint #1 after the vines!
+      const cp1F = worldLvlIdx >= 2 ? 64.5 : 54.0;
+      const y3 = y2 + 2.6;
+      addPlat("j_cp1", "checkpoint", cp1F, y3, 10.5, { midClimbCheckpoint: true, colorOverride: st.cp });
+      this.addStarRowOnSegment(atF(cp1F).x, y3, atF(cp1F).z, this.yaw, -3.0, 3.0, 3, 0);
+
+      // Counter-phase bamboo shuttles heading BACK left toward the Wall-Jump Chimney
+      addPlat("j_sh1", "moving", 36.0, y3 + 4.8, 7.2, { moveAxis: "forward", moveAmp: 4.2, moveSpeed: 1.15 * spdMul, movePhase: 0 });
+      const isJungleIntro = this.worldOptions?.worldId === "jungle" && worldLvlIdx === 1;
+      addPlat("j_crumb1", isJungleIntro ? "static" : "crumbling", 24.5, y3 + 6.2, 6.2, { collapseDelay: 0.95, respawnDelay: 2.0 });
+      addPlat("j_sh2", "moving", 13.0, y3 + 7.6, 7.0, { moveAxis: "forward", moveAmp: 3.6, moveSpeed: 1.2 * spdMul, movePhase: Math.PI });
+      addPlat("j_mid2", "static", 2.0, y3 + 8.8, 10.0);
+      this.addDartTrapAt(atF(2.0).x, y3 + 8.8, atF(2.0).z, this.yaw, { side: 1, span: ledgeWidth + 2, phase: 1.1 });
+
+      // Phase 4: Mid-Climb Checkpoint #2 + Mossy Twin Wall-Jump Chimney (AND accessible Y-lift!)
+      const y4 = y3 + 9.2;
+      addPlat("j_cp2", "checkpoint", -10.5, y4, 11.0, { midClimbCheckpoint: true, colorOverride: st.cp });
+      const elevHalf = 4.6;
+      addPlat("j_elev", "moving", -21.5, y4 + elevHalf, 6.8, { moveAxis: "y", moveAmp: elevHalf, moveSpeed: 1.05 * spdMul, movePhase: 0 });
+      this.walls.push(
+        { id: this.uid("j_wL"), x: atF(-6.0).x, y: y4 + 2.4, z: atF(-6.0).z, yaw: this.yaw, width: ledgeWidth, length: 1.6, height: 7.4, wallJump: true, colorOverride: st.wall },
+        { id: this.uid("j_wR"), x: atF(1.6).x, y: y4 + 2.4, z: atF(1.6).z, yaw: this.yaw, width: ledgeWidth, length: 1.6, height: 6.2, wallJump: true, colorOverride: st.wall },
+      );
+      this.addStarAt(atF(-2.2).x, y4 + 4.8, atF(-2.2).z);
+      this.addStarAt(atF(-2.2).x, y4 + 7.4, atF(-2.2).z);
+
+      // Phase 5: Upper Canopy Totem Gauntlet + TNT + Pendulum + Bounce to Summit
+      const y5 = y4 + 9.4;
+      const upper = addPlat("j_upper", "static", 26.0, y5, 34.0);
+      addPlat("j_balc", "static", -12.0, y5, 8.2);
+      addPad("j_pad2", -10.0, y5, 17.8, 20.5); // clean launch across the chimney right onto j_upper!
+      this.addEnemyAt("patrol_bot", atF(18.0).x, y5, atF(18.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 5.5, speed: 1.35 * spdMul });
+      this.addPendulumAt(atF(26.0).x, y5, atF(26.0).z, this.yaw, 0.3, 1.42 * spdMul);
+      this.addDartTrapAt(atF(32.0).x, y5, atF(32.0).z, this.yaw, { side: -1, span: ledgeWidth + 2, phase: 0.85 });
+      this.addTntCrateAt(upper, { lateral: -2.8, forward: -8.5 });
+      addPad("j_pad3", 40.2, y5, 22.8, 12.2);
+
+      // Bonus high canopy branch
+      addPlat("j_bonus", "static", 26.0, y5 + 4.2, 8.0, { colorOverride: st.alcove });
+      this.addStarRowOnSegment(atF(26.0).x, y5 + 4.2, atF(26.0).z, this.yaw, -2.5, 2.5, 3, 0);
+
+      // Summit Canopy Bridge leading out at F = 98
+      const ySummit = baseY + effectiveRise;
+      addPlat("j_summit", "static", 62.0, ySummit, 14.0);
+      addPad("j_pad4", 66.5, ySummit, 17.5, 13.0);
+      addPlat("j_exit", "static", 88.0, ySummit, 20.0);
+      this.addStarRowOnSegment(atF(88.0).x, ySummit, atF(88.0).z, this.yaw, -5.0, 5.0, 3, 0);
+    } else if (effectiveBiome === "ice_cave") {
+      // ===== ICE CAVE: Long Slippery Slides + Falling Icicles + Twin Glacier Seesaws + Frozen Lift + Ice Chimney =====
+      effectiveRise = 36.0 + (worldLvlIdx - 1) * 2.5;
+      minF = -28.0;
+      maxF = 104.0;
+
+      // Phase 1: Long icy entry corridor with falling icicle barrage
+      addPlat("i_cl1", "ice", 12.0, baseY, 24.0, { friction: 0.16 });
+      this.addFallingIcicleAt(atF(8.0).x, baseY, atF(8.0).z, this.yaw, { phase: 0.2 });
+      this.addFallingIcicleAt(atF(15.5).x, baseY, atF(15.5).z, this.yaw, { phase: 1.4 });
+      addPad("i_pad1", 21.8, baseY, 20.8, 8.2);
+
+      // Phase 2: Twin chained icy glacier seesaws!
+      const y2 = baseY + 6.8;
+      addPlat("i_ss1", "seesaw", 35.0, y2, 13.0, { friction: 0.18, tiltAmp: 0.17, tiltSpeed: 1.05 * spdMul, tiltPhase: 0.0 });
+      addPlat("i_ss2", "seesaw", 51.0, y2 + 2.2, 13.0, { friction: 0.18, tiltAmp: 0.18, tiltSpeed: 1.12 * spdMul, tiltPhase: 1.8 });
+      this.addFallingIcicleAt(atF(43.0).x, y2 + 1.0, atF(43.0).z, this.yaw, { phase: 0.9 });
+
+      // Phase 3: Mid-Climb Checkpoint #1 + Frozen Elevator Shaft
+      const y3 = y2 + 4.4;
+      addPlat("i_cp1", "checkpoint", 66.0, y3, 12.0, { midClimbCheckpoint: true, colorOverride: st.cp });
+      const elev1Half = 5.4;
+      addPlat("i_elev1", "moving", 76.5, y3 + elev1Half, 7.2, { moveAxis: "y", moveAmp: elev1Half, moveSpeed: 1.12 * spdMul, movePhase: 0 });
+      this.addEnemyAt("hopper_slime", atF(66.0).x, y3, atF(66.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 3.4, speed: 1.25 * spdMul });
+
+      // Phase 4: High slippery return bridge with icicles + ice shuttles + Wall-Jump Ice Chimney
+      const y4 = y3 + 10.8;
+      addPlat("i_ret", "ice", 46.0, y4, 34.0, { friction: 0.15 });
+      this.addFallingIcicleAt(atF(56.0).x, y4, atF(56.0).z, this.yaw, { phase: 0.3 });
+      this.addFallingIcicleAt(atF(44.0).x, y4, atF(44.0).z, this.yaw, { phase: 1.5 });
+      this.addLaserTrapAt(atF(35.0).x, y4, atF(35.0).z, this.yaw, { laserMode: "pulse", laserSpan: ledgeWidth - 1.0, laserHeight: 0.8 });
+      addPlat("i_sh1", "moving", 20.0, y4 + 1.4, 8.2, { moveAxis: "forward", moveAmp: 5.0, moveSpeed: 1.22 * spdMul, movePhase: 0.4 });
+      addPlat("i_crumb", "crumbling", 6.0, y4 + 2.2, 6.4, { collapseDelay: 0.88, respawnDelay: 1.9 });
+
+      // Mid-Climb Checkpoint #2 + Frosted Twin Wall-Jump Chimney (plus Y-elevator on far left)
+      const y5 = y4 + 2.8;
+      addPlat("i_cp2", "checkpoint", -8.0, y5, 11.5, { midClimbCheckpoint: true, colorOverride: st.cp });
+      const elev2Half = 5.6;
+      addPlat("i_elev2", "moving", -21.5, y5 + elev2Half, 7.0, { moveAxis: "y", moveAmp: elev2Half, moveSpeed: 1.15 * spdMul, movePhase: 1.2 });
+      this.walls.push(
+        { id: this.uid("i_wL"), x: atF(-3.5).x, y: y5 + 2.35, z: atF(-3.5).z, yaw: this.yaw, width: ledgeWidth, length: 1.55, height: 8.2, wallJump: true, colorOverride: st.wall },
+        { id: this.uid("i_wR"), x: atF(4.2).x, y: y5 + 2.35, z: atF(4.2).z, yaw: this.yaw, width: ledgeWidth, length: 1.55, height: 6.9, wallJump: true, colorOverride: st.wall },
+      );
+
+      // Phase 5: Crystal Summit Bridge with TNT, Icicle Storm & Super Bounce Exit
+      const ySummit = baseY + effectiveRise;
+      const crystal = addPlat("i_crys", "ice", 38.0, ySummit, 42.0, { friction: 0.16 });
+      addPlat("i_balc", "ice", -12.0, y5 + 10.6, 8.6, { friction: 0.17 });
+      addPlat("i_step", "ice", 5.5, ySummit - 0.8, 12.0, { friction: 0.18 });
+      addPad("i_pad_top", -9.5, y5 + 10.6, 15.8, 16.5);
+      this.addFallingIcicleAt(atF(26.0).x, ySummit, atF(26.0).z, this.yaw, { phase: 0.1 });
+      this.addFallingIcicleAt(atF(38.0).x, ySummit, atF(38.0).z, this.yaw, { phase: 1.0 });
+      this.addFallingIcicleAt(atF(50.0).x, ySummit, atF(50.0).z, this.yaw, { phase: 1.9 });
+      this.addEnemyAt("roller_golem", atF(42.0).x, ySummit, atF(42.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 6.5, speed: 1.45 * spdMul });
+      this.addTntCrateAt(crystal, { lateral: 2.5, forward: -12.0 });
+      addPlat("i_exit", "static", 84.0, ySummit, 40.0);
+      this.addStarRowOnSegment(atF(84.0).x, ySummit, atF(84.0).z, this.yaw, -8.0, 8.0, 4, 0);
+    } else if (effectiveBiome === "lava_volcano") {
+      // ===== LAVA VOLCANO: Flame Jet Geysers + Crumbling Basalt Chain + Diagonal Magma Shuttle + Furnace Chimney =====
+      effectiveRise = 38.0 + (worldLvlIdx - 1) * 3.0;
+      minF = -28.0;
+      maxF = 108.0;
+
+      // Phase 1: Magma Vent Catwalk with timed flame jets erupting straight upward!
+      addPlat("v_cl1", "static", 14.0, baseY, 28.0);
+      this.addFlameJetAt(atF(7.0).x, baseY, atF(7.0).z, this.yaw, { phase: 0.0 });
+      this.addFlameJetAt(atF(14.5).x, baseY, atF(14.5).z, this.yaw, { phase: 1.0 });
+      this.addFlameJetAt(atF(22.0).x, baseY, atF(22.0).z, this.yaw, { phase: 2.0 });
+      addPad("v_pad1", 26.2, baseY, 21.4, 8.8);
+
+      // Phase 2: Rapid crumbling basalt stepping stones over open magma!
+      const y2 = baseY + 7.2;
+      for (let k = 0; k < 4; k++) {
+        const cf = 36.0 + k * 9.5;
+        addPlat(`v_cr${k}`, "crumbling", cf, y2 + k * 1.4, 5.8, {
+          collapseDelay: Math.max(0.68, 0.84 - (worldLvlIdx - 1) * 0.06),
+          respawnDelay: 1.85,
+        });
+        if (k % 2 === 1) {
+          this.addFlameJetAt(atF(cf).x, y2 + k * 1.4, atF(cf).z, this.yaw, { phase: k * 0.9, height: 4.8 });
+        }
+      }
+
+      // Phase 3: Mid-Climb Checkpoint #1 + Rising Volcanic Shuttle Gauntlet
+      const y3 = y2 + 6.4;
+      addPlat("v_cp1", "checkpoint", 76.0, y3, 12.0, { midClimbCheckpoint: true, colorOverride: st.cp });
+      this.addEnemyAt("charger_beetle", atF(76.0).x, y3, atF(76.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 3.6, speed: 1.38 * spdMul });
+      addPad("v_pad2", 80.5, y3, 21.8, -11.0); // launch back left OR ride shuttles
+      addPlat("v_sh1", "moving", 60.0, y3 + 6.2, 7.2, { moveAxis: "forward", moveAmp: 4.8, moveSpeed: 1.28 * spdMul, movePhase: 0 });
+      addPlat("v_sh2", "moving", 42.0, y3 + 8.4, 7.0, { moveAxis: "forward", moveAmp: 4.6, moveSpeed: 1.35 * spdMul, movePhase: Math.PI });
+      addPlat("v_mid", "static", 22.0, y3 + 9.8, 18.0);
+      this.addFlameJetAt(atF(18.0).x, y3 + 9.8, atF(18.0).z, this.yaw, { phase: 0.4 });
+      this.addFlameJetAt(atF(26.0).x, y3 + 9.8, atF(26.0).z, this.yaw, { phase: 1.7 });
+      this.addSpikeTrapAt(atF(22.0).x, y3 + 9.8, atF(22.0).z, this.yaw, { width: ledgeWidth - 2.0, length: 3.6, phase: 0.6 });
+
+      // Phase 4: Mid-Climb Checkpoint #2 + Intense Furnace Wall-Jump Chimney
+      const y4 = y3 + 10.6;
+      addPlat("v_cp2", "checkpoint", -6.0, y4, 11.5, { midClimbCheckpoint: true, colorOverride: st.cp });
+      const elevHalf = 6.2;
+      addPlat("v_elev", "moving", -21.0, y4 + elevHalf, 6.8, { moveAxis: "y", moveAmp: elevHalf, moveSpeed: 1.22 * spdMul, movePhase: 0 });
+      this.walls.push(
+        { id: this.uid("v_wL"), x: atF(-1.5).x, y: y4 + 2.35, z: atF(-1.5).z, yaw: this.yaw, width: ledgeWidth, length: 1.55, height: 9.0, wallJump: true, colorOverride: st.wall },
+        { id: this.uid("v_wR"), x: atF(5.8).x, y: y4 + 2.35, z: atF(5.8).z, yaw: this.yaw, width: ledgeWidth, length: 1.55, height: 7.4, wallJump: true, colorOverride: st.wall },
+      );
+      this.addStarAt(atF(2.1).x, y4 + 5.2, atF(2.1).z);
+      this.addStarAt(atF(2.1).x, y4 + 8.4, atF(2.1).z);
+
+      // Phase 5: Caldera Furnace Summit Gauntlet (Spinner + Triple Flame Jets + Sweeping Laser + TNT!)
+      const ySummit = baseY + effectiveRise;
+      const furnace = addPlat("v_furn", "static", 42.0, ySummit, 46.0);
+      addPlat("v_balc", "static", -12.0, y4 + 12.4, 8.2);
+      addPlat("v_step", "static", 6.5, ySummit - 0.8, 13.0);
+      addPad("v_pad_top", -9.5, y4 + 12.4, 16.5, 17.5);
+      this.addSpinnerAt(atF(28.0).x, ySummit, atF(28.0).z, 4.6, 1.7 * spdMul, 0.2);
+      this.addFlameJetAt(atF(38.0).x, ySummit, atF(38.0).z, this.yaw, { phase: 0.0 });
+      this.addFlameJetAt(atF(46.0).x, ySummit, atF(46.0).z, this.yaw, { phase: 1.1 });
+      this.addFlameJetAt(atF(54.0).x, ySummit, atF(54.0).z, this.yaw, { phase: 2.2 });
+      this.addLaserTrapAt(atF(48.0).x, ySummit, atF(48.0).z, this.yaw, { laserMode: "sweep", laserSpan: ledgeWidth - 1.0, laserHeight: 0.8 });
+      this.addTntCrateAt(furnace, { lateral: -2.4, forward: -14.0 });
+      addPlat("v_exit", "static", 88.0, ySummit, 40.0);
+      this.addStarRowOnSegment(atF(88.0).x, ySummit, atF(88.0).z, this.yaw, -8.0, 8.0, 4, 0);
+    } else {
+      // ===== RUINS: Crushing Temple Slabs + Dual Dart Gallery + Sinking Pillars + Obelisk Chimney + Apex Sanctuary =====
+      effectiveRise = 40.0 + (worldLvlIdx - 1) * 3.0;
+      minF = -30.0;
+      maxF = 112.0;
+
+      // Phase 1: Crushing Slab Temple Corridor
+      addPlat("r_cl1", "static", 14.0, baseY, 28.0);
+      this.addCrushingSlabAt(atF(8.0).x, baseY, atF(8.0).z, this.yaw, { width: ledgeWidth - 0.6, length: 4.4, phase: 0.0 });
+      this.addCrushingSlabAt(atF(18.5).x, baseY, atF(18.5).z, this.yaw, { width: ledgeWidth - 0.6, length: 4.4, phase: 1.65 });
+      addPad("r_pad1", 26.2, baseY, 22.0, 8.8);
+
+      // Phase 2: Dual Temple Dart Crossfire Gallery across stepped stone columns
+      const y2 = baseY + 7.6;
+      for (let k = 0; k < 3; k++) {
+        const cf = 36.0 + k * 12.0;
+        addPlat(`r_col${k}`, k === 1 ? "crumbling" : "static", cf, y2 + k * 1.8, 7.6, {
+          collapseDelay: 0.85,
+          respawnDelay: 2.0,
+        });
+        this.addDartTrapAt(atF(cf).x, y2 + k * 1.8, atF(cf).z, this.yaw, {
+          side: k % 2 === 0 ? -1 : 1,
+          span: ledgeWidth + 2,
+          phase: k * 0.9,
+        });
+      }
+
+      // Phase 3: Mid-Climb Checkpoint #1 + Seesaw Altar + Piston Gauntlet
+      const y3 = y2 + 6.2;
+      addPlat("r_cp1", "checkpoint", 74.0, y3, 12.0, { midClimbCheckpoint: true, colorOverride: st.cp });
+      this.addEnemyAt("patrol_bot", atF(74.0).x, y3, atF(74.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 3.6, speed: 1.42 * spdMul });
+      addPlat("r_ss", "seesaw", 54.0, y3 + 4.4, 15.0, { tiltAmp: 0.16, tiltSpeed: 1.15 * spdMul, tiltPhase: 0.5 });
+      addPlat("r_sh", "moving", 32.0, y3 + 7.0, 7.4, { moveAxis: "forward", moveAmp: 5.2, moveSpeed: 1.3 * spdMul, movePhase: 0.8 });
+      addPlat("r_pist", "static", 14.0, y3 + 9.2, 16.0);
+      this.addPistonAt(atF(14.0).x, y3 + 9.2, atF(14.0).z, this.yaw, -1, {
+        restOffset: ledgeWidth * 0.5 + 0.8,
+        strokeDist: Math.max(6.2, ledgeWidth * 0.52),
+        speed: 1.7 * spdMul,
+        phase: 0.3,
+        knockForce: 23.0,
+      });
+
+      // Phase 4: Mid-Climb Checkpoint #2 + Tallest Obelisk Wall-Jump Chimney
+      const y4 = y3 + 10.6;
+      addPlat("r_cp2", "checkpoint", -7.0, y4, 11.5, { midClimbCheckpoint: true, colorOverride: st.cp });
+      const elevHalf = 6.8;
+      addPlat("r_elev", "moving", -22.0, y4 + elevHalf, 6.8, { moveAxis: "y", moveAmp: elevHalf, moveSpeed: 1.24 * spdMul, movePhase: 0.2 });
+      this.walls.push(
+        { id: this.uid("r_wL"), x: atF(-2.0).x, y: y4 + 2.35, z: atF(-2.0).z, yaw: this.yaw, width: ledgeWidth, length: 1.5, height: 9.8, wallJump: true, colorOverride: st.wall },
+        { id: this.uid("r_wR"), x: atF(5.5).x, y: y4 + 2.35, z: atF(5.5).z, yaw: this.yaw, width: ledgeWidth, length: 1.5, height: 8.2, wallJump: true, colorOverride: st.wall },
+      );
+
+      // Phase 5: Apex Temple Sanctuary (Crushing Slab + Crossfire Darts + Sweeping Laser + TNT + Golden Exit!)
+      const ySummit = baseY + effectiveRise;
+      const apex = addPlat("r_apex", "static", 44.0, ySummit, 48.0);
+      addPlat("r_balc", "static", -12.0, y4 + 13.6, 8.2);
+      addPlat("r_step", "static", 7.0, ySummit - 0.8, 14.0);
+      addPad("r_pad_top", -9.5, y4 + 13.6, 16.8, 18.0);
+      this.addCrushingSlabAt(atF(28.0).x, ySummit, atF(28.0).z, this.yaw, { width: ledgeWidth - 0.6, length: 4.6, phase: 0.4 });
+      this.addDartTrapAt(atF(38.0).x, ySummit, atF(38.0).z, this.yaw, { side: 1, span: ledgeWidth + 2, phase: 0.6 });
+      this.addPendulumAt(atF(48.0).x, ySummit, atF(48.0).z, this.yaw, 0.2, 1.52 * spdMul);
+      this.addLaserTrapAt(atF(56.0).x, ySummit, atF(56.0).z, this.yaw, { laserMode: "sweep", laserSpan: ledgeWidth - 1.0, laserHeight: 0.8 });
+      this.addTntCrateAt(apex, { lateral: 2.2, forward: -12.0 });
+      addPlat("r_exit", "static", 92.0, ySummit, 40.0);
+      this.addStarRowOnSegment(atF(92.0).x, ySummit, atF(92.0).z, this.yaw, -8.0, 8.0, 4, 0);
     }
 
-    // Optional elevated Bonus Alcove above ice deck
-    const pAlcove = atF(11.5);
-    this.platforms.push({
-      id: this.uid("clalcove"),
-      kind: "static",
-      x: pAlcove.x,
-      y: yStage4 + 3.8,
-      z: pAlcove.z,
-      width: ledgeWidth * 0.72,
-      length: 6.4,
-      thickness: 0.9,
-      yaw: this.yaw,
-      colorOverride: "#fde68a",
-    });
-    this.addStarRowOnSegment(pAlcove.x, yStage4 + 3.8, pAlcove.z, this.yaw, -2.0, 2.0, 3, 0);
-
-    // Super Trampoline #3 up to Stage 5 Summit
-    const jp3 = atF(20.0);
-    this.obstacles.push({
-      id: this.uid("clpad3"),
-      kind: "jumppad",
-      x: jp3.x,
-      y: yStage4,
-      z: jp3.z,
-      yaw: this.yaw,
-      width: 9.2,
-      length: 4.2,
-      jumpVy: 21.8,
-      forwardBoost: 10.2,
-    });
-
-    // Stage 5: Summit Balcony (F: 24.5 .. 37.5, Y = baseY + riseTotal)
-    const ySummit = baseY + riseTotal;
-    const pSummit = atF(31.0);
-    this.platforms.push({
-      id: this.uid("climb5"),
-      kind: "static",
-      x: pSummit.x,
-      y: ySummit,
-      z: pSummit.z,
-      width: ledgeWidth,
-      length: 13.0,
-      thickness: 1.5,
-      yaw: this.yaw,
-      colorOverride: "#cbd5e1",
-    });
-    this.addStarRowOnSegment(pSummit.x, ySummit, pSummit.z, this.yaw, -4.0, 4.0, 3, 0);
-
-    // ClimbZone bounding all switchback segments from F = -26.5 .. +37.5
-    const minF = -26.5;
-    const maxF = 37.5;
+    const ySummitFinal = baseY + effectiveRise;
     const zoneCenter = atF((minF + maxF) * 0.5);
     this.climbZones.push({
       id: this.uid("climbzone"),
       x: zoneCenter.x,
       yBase: baseY,
-      yTop: ySummit,
+      yTop: ySummitFinal,
       z: zoneCenter.z,
       yaw: this.yaw,
       length: maxF - minF,
       corridorWidth: ledgeWidth,
+      biome: effectiveBiome,
+      variant,
+      difficultyTier,
+      accentColor: st.accent,
     });
 
-    // Advance builder cursor cleanly to Summit Balcony exit and build wide Summit 3D Plaza!
-    this.advance(maxF, riseTotal);
+    this.advance(maxF, effectiveRise);
     void startLanding;
     return this.addStraight(14.0, 22.0);
   }
@@ -1263,6 +1590,52 @@ class CourseBuilder {
     this.x += nextDir.fx * (hubSize * 0.5);
     this.z += nextDir.fz * (hubSize * 0.5);
     this.recordWaypoint(this.x, this.y, this.z, this.yaw);
+  }
+
+  /**
+   * Playable swingable jungle vine gorge ("Lianen-Schlucht"):
+   * Launch ledge -> overhead swaying vines spanning an open canyon chasm -> landing ledge.
+   */
+  public addVineCanyon(count = 2, vineSpacing = 10.6, width = 18.0): CoursePlatform {
+    const launchLen = 8.5;
+    const launch = this.addStraight(launchLen, width, { gapBefore: 1.0 });
+    const { fx, fz } = forwardVec(this.yaw);
+    const pivotHeight = 11.2;
+    const vineLen = 7.6;
+    const leadGap = 6.0;
+    const totalSpan = leadGap * 2 + Math.max(0, count - 1) * vineSpacing;
+
+    for (let i = 0; i < count; i++) {
+      const dist = leadGap + i * vineSpacing;
+      const vx = this.x + fx * dist;
+      const vz = this.z + fz * dist;
+      const vine: CourseVine = {
+        id: this.uid("vine"),
+        pivotX: vx,
+        pivotY: this.y + pivotHeight,
+        pivotZ: vz,
+        yaw: this.yaw,
+        length: vineLen,
+        swingAmp: 0.42 + (i % 2) * 0.06,
+        swingSpeed: 1.55 + (i % 2) * 0.14,
+        phase: i * 1.45,
+        spanWidth: width + 4.0,
+      };
+      this.vines.push(vine);
+      // Golden star arc guiding players straight from launch -> vine -> vine -> landing
+      this.addStarAt(vx, this.y + 3.2, vz);
+      if (i < count - 1) {
+        const midDist = dist + vineSpacing * 0.5;
+        this.addStarAt(this.x + fx * midDist, this.y + 4.8, this.z + fz * midDist);
+      }
+    }
+
+    // Advance across the open canyon chasm
+    this.advance(totalSpan, 0);
+    const landing = this.addStraight(10.5, width + 2.0, { gapBefore: 0 });
+    this.addStarAt(landing.x - fx * 3.0, landing.y + 0.6, landing.z - fz * 3.0);
+    void launch;
+    return landing;
   }
 
   public addRamp(length: number, rise: number, width = 21.5, gapBefore = 0): CoursePlatform {
@@ -1640,7 +2013,18 @@ class CourseBuilder {
     y: number,
     z: number,
     yaw: number,
-    opts?: { patrolAxis?: "lateral" | "forward"; patrolSpan?: number; speed?: number; phase?: number; knockForce?: number },
+    opts?: {
+      patrolAxis?: "lateral" | "forward";
+      patrolSpan?: number;
+      speed?: number;
+      phase?: number;
+      knockForce?: number;
+      radius?: number;
+      height?: number;
+      isBoss?: boolean;
+      bossNameKey?: string;
+      bossScale?: number;
+    },
   ): void {
     const defaults = {
       patrol_bot: { axis: "lateral" as const, span: 4.4, speed: 1.85, rad: 1.05, h: 1.75, knock: 21.5 },
@@ -1649,7 +2033,7 @@ class CourseBuilder {
       roller_golem: { axis: "forward" as const, span: 6.0, speed: 1.9, rad: 1.35, h: 2.05, knock: 27.5 },
     }[kind];
     this.enemies.push({
-      id: this.uid(kind),
+      id: this.uid(opts?.isBoss ? `boss_${kind}` : kind),
       kind,
       x,
       y,
@@ -1657,11 +2041,14 @@ class CourseBuilder {
       yaw,
       patrolAxis: opts?.patrolAxis || defaults.axis,
       patrolSpan: opts?.patrolSpan ?? defaults.span,
-      speed: (opts?.speed ?? defaults.speed) * this.speedScale,
+      speed: (opts?.speed ?? defaults.speed) * (opts?.isBoss ? 1 : this.speedScale),
       phase: opts?.phase ?? 0,
-      radius: defaults.rad,
-      height: defaults.h,
+      radius: opts?.radius ?? defaults.rad,
+      height: opts?.height ?? defaults.h,
       knockForce: opts?.knockForce ?? defaults.knock,
+      isBoss: opts?.isBoss,
+      bossNameKey: opts?.bossNameKey,
+      bossScale: opts?.bossScale,
     });
   }
 
@@ -1788,6 +2175,28 @@ class CourseBuilder {
       promptDe: task?.promptDe,
       options: task?.kind === "choice" ? task.options : undefined,
     });
+    this.advance(length, 0);
+    return plat;
+  }
+
+  public addMidCheckpoint(width = 18.0, length = 5.5, gapBefore = 1.2): CoursePlatform {
+    if (gapBefore > 0) this.advance(gapBefore, 0);
+    const { fx, fz } = forwardVec(this.yaw);
+    const cx = this.x + fx * (length * 0.5);
+    const cz = this.z + fz * (length * 0.5);
+    const plat: CoursePlatform = {
+      id: this.uid("midcp"),
+      kind: "checkpoint",
+      x: cx,
+      y: this.y,
+      z: cz,
+      width,
+      length,
+      thickness: 1.9,
+      yaw: this.yaw,
+      midClimbCheckpoint: true,
+    };
+    this.platforms.push(plat);
     this.advance(length, 0);
     return plat;
   }
@@ -1971,6 +2380,12 @@ class CourseBuilder {
       const sample = samplePointOnWaypoints(this.waypoints, totalLength, g.x, g.z);
       g.progressPct = sample.progressPct;
     }
+    const sideWalls = buildCorridorSideWallSpecs(
+      this.platforms,
+      this.obstacles,
+      this.climbZones,
+      this.lvl,
+    );
     return {
       level: this.lvl,
       stationId: this.station.id,
@@ -1980,6 +2395,11 @@ class CourseBuilder {
       topicEn: this.station.topicEn,
       isHardcore: this.profile.isHardcore,
       tntCountdownSec: this.profile.tntCountdownSec,
+      worldId: this.worldOptions?.worldId,
+      worldLevelId: this.worldOptions?.worldLevelId,
+      musicSlot: this.worldOptions?.musicSlot,
+      obstacleSet: this.worldOptions?.obstacleSet,
+      boss: this.worldOptions?.boss ?? null,
       theme,
       spawn: { x: 0, y: 0, z: 0, yaw: 0 },
       finish,
@@ -1987,6 +2407,7 @@ class CourseBuilder {
       waypoints: this.waypoints,
       platforms: this.platforms,
       walls: this.walls,
+      sideWalls,
       obstacles: this.obstacles,
       enemies: this.enemies,
       gates: this.gates,
@@ -1996,16 +2417,455 @@ class CourseBuilder {
       collectibles: this.collectibles,
       tntCrates: this.tntCrates,
       vocabOrbs: this.vocabOrbs,
+      vines: this.vines,
       voidY: -14.0,
     };
   }
 }
 
-export function buildRunnerCourse(level: number): RunnerCourse {
-  const b = new CourseBuilder(level);
+function mulberry32Course(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildCorridorSideWallSpecs(
+  platforms: CoursePlatform[],
+  obstacles: CourseObstacle[],
+  climbZones: CourseClimbZone[],
+  level: number,
+): CourseSideWall[] {
+  const out: CourseSideWall[] = [];
+  const rng = mulberry32Course(9017 + (level || 1) * 131);
+  const pistons = obstacles.filter((o) => o.kind === "piston");
+  const solidHostKinds = new Set<string>(["static", "normal", "checkpoint", "finish", "ramp"]);
+  const walkableNeighborKinds = new Set<string>([
+    "static",
+    "normal",
+    "checkpoint",
+    "finish",
+    "ramp",
+    "ice",
+    "conveyor",
+    "seesaw",
+    "balance_beam",
+    "crumbling",
+    "hex",
+    "moving",
+    "bridge_segment",
+  ]);
+  const sharedCliffDrop = 13.5;
+
+  const isNearClimbZone = (x: number, y: number, z: number, padFwd = 12, padLat = 7): boolean => {
+    for (const cz of climbZones) {
+      const { lx, lz } = worldToLocalXZ(x, z, cz.x, cz.z, cz.yaw || 0);
+      if (
+        Math.abs(lz) <= cz.length * 0.5 + padFwd &&
+        Math.abs(lx) <= cz.corridorWidth * 0.5 + padLat &&
+        y >= cz.yBase - 8 &&
+        y <= cz.yTop + 14
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const getPlatYRange = (p: CoursePlatform): [number, number] => {
+    if (p.kind === "ramp") {
+      const ys = p.yStart ?? p.y;
+      const ye = p.yEnd ?? p.y;
+      return [Math.min(ys, ye), Math.max(ys, ye)];
+    }
+    if (p.kind === "moving" && p.moveAxis === "y" && p.moveAmp) {
+      return [p.y - p.moveAmp, p.y + p.moveAmp];
+    }
+    return [p.y, p.y];
+  };
+
+  const pointHitsOtherPlatform = (
+    host: CoursePlatform,
+    wx: number,
+    wz: number,
+    yMin: number,
+    yMax: number,
+    pad = 0.85,
+  ): boolean => {
+    for (const other of platforms) {
+      if (other === host || other.id === host.id) continue;
+      if (!walkableNeighborKinds.has(other.kind)) continue;
+      const [oyMin, oyMax] = getPlatYRange(other);
+      if (oyMax + 2.4 < yMin || oyMin - 2.4 > yMax) continue;
+      if (other.kind === "hex") {
+        const rad = (other.hexRadius || 3.1) + pad + 0.55;
+        if (Math.hypot(wx - other.x, wz - other.z) < rad) return true;
+        continue;
+      }
+      const movePadX = other.kind === "moving" && other.moveAxis === "x" ? other.moveAmp || 0 : 0;
+      const movePadZ = other.kind === "moving" && other.moveAxis === "z" ? other.moveAmp || 0 : 0;
+      const movePadLat = other.kind === "moving" && other.moveAxis === "lateral" ? other.moveAmp || 0 : 0;
+      const movePadFwd = other.kind === "moving" && other.moveAxis === "forward" ? other.moveAmp || 0 : 0;
+      const { lx, lz } = worldToLocalXZ(wx, wz, other.x, other.z, other.yaw || 0);
+      if (
+        Math.abs(lz) < other.length * 0.5 + pad + movePadFwd + movePadZ &&
+        Math.abs(lx) < other.width * 0.5 + pad + movePadLat + movePadX
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const pointHitsPlacedPerpWall = (
+    kind: "curb" | "cliff",
+    wx: number,
+    wz: number,
+    yaw: number,
+    yMin: number,
+    yMax: number,
+    pad = 0.45,
+  ): boolean => {
+    for (const prev of out) {
+      if (prev.kind !== kind) continue;
+      if (Math.abs((prev.yaw || 0) - yaw) < 0.2) continue;
+      if (prev.hostY + 3.5 < yMin || prev.hostY - 3.5 > yMax) continue;
+      const { lx, lz } = worldToLocalXZ(wx, wz, prev.x, prev.z, prev.yaw || 0);
+      if (Math.abs(lx) < prev.width * 0.5 + pad && Math.abs(lz) < prev.length * 0.5 + pad) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  /**
+   * Computes the longest clean longitudinal slice [zA, zB] along host's local Z where a side wall
+   * strip of given lateral center/width stays clear of ALL other walkable platforms (including hex
+   * tiles, moving bridges, sentence bridges) AND previously placed perpendicular walls.
+   */
+  const computeTrimmedWallSlice = (
+    host: CoursePlatform,
+    side: -1 | 1,
+    latCenter: number,
+    wallWidth: number,
+    rawHalfLen: number,
+    yMin: number,
+    yMax: number,
+    pad = 0.92,
+    wallKind?: "curb" | "cliff",
+  ): { zMid: number; length: number } | null => {
+    const yaw = host.yaw || 0;
+    const { fx, fz, rx, rz } = forwardVec(yaw);
+    const step = 0.85;
+    const totalLen = rawHalfLen * 2;
+    const count = Math.max(2, Math.round(totalLen / step));
+    const dz = totalLen / count;
+    const latOffsets = [latCenter - wallWidth * 0.5, latCenter, latCenter + wallWidth * 0.5];
+
+    const isClearAt = (lz: number): boolean => {
+      for (const latOff of latOffsets) {
+        const wx = host.x + rx * side * latOff - fx * lz;
+        const wz = host.z + rz * side * latOff - fz * lz;
+        if (pointHitsOtherPlatform(host, wx, wz, yMin, yMax, pad)) return false;
+        if (wallKind && pointHitsPlacedPerpWall(wallKind, wx, wz, yaw, yMin, yMax, 0.48)) return false;
+      }
+      return true;
+    };
+
+    let bestStart = -1;
+    let bestEnd = -1;
+    let curStart = -1;
+    for (let k = 0; k <= count; k++) {
+      const lz = -rawHalfLen + k * dz;
+      const ok = isClearAt(lz);
+      if (ok) {
+        if (curStart < 0) curStart = k;
+        if (k - curStart > bestEnd - bestStart) {
+          bestStart = curStart;
+          bestEnd = k;
+        }
+      } else {
+        curStart = -1;
+      }
+    }
+    if (bestStart < 0) return null;
+    const zStart = -rawHalfLen + bestStart * dz;
+    const zEnd = -rawHalfLen + bestEnd * dz;
+    const len = zEnd - zStart;
+    if (len < 2.1) return null;
+    return { zMid: (zStart + zEnd) * 0.5, length: len };
+  };
+
+  /**
+   * Detects whether a corner hub's lateral face opens toward an outgoing lane (including split lanes
+   * whose gap sits directly at the corner midpoint) so no wall ever blocks a 90° turn exit.
+   */
+  const isCornerExitSide = (host: CoursePlatform, side: -1 | 1): boolean => {
+    const { fx, fz, rx, rz } = forwardVec(host.yaw || 0);
+    const [hyMin, hyMax] = getPlatYRange(host);
+    for (const distOut of [host.width * 0.5 + 1.5, host.width * 0.5 + 5.0, host.width * 0.5 + 9.5]) {
+      for (const lzRatio of [-0.38, -0.18, 0, 0.18, 0.38]) {
+        const lz = lzRatio * host.length;
+        const wx = host.x + rx * side * distOut - fx * lz;
+        const wz = host.z + rz * side * distOut - fz * lz;
+        if (pointHitsOtherPlatform(host, wx, wz, hyMin - 2.0, hyMax + 2.0, 0.7)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  /**
+   * Prevents coplanar Z-fighting/flickering where perpendicular corner curbs or cliffs intersect
+   * at nearly identical top Y planes.
+   */
+  const adjustNonCoplanarRise = (
+    kind: "curb" | "cliff",
+    x: number,
+    z: number,
+    yaw: number,
+    hostY: number,
+    baseRise: number,
+    length: number,
+  ): number => {
+    let rise = baseRise;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const topY = hostY + rise;
+      let conflict = false;
+      for (const prev of out) {
+        if (prev.kind !== kind) continue;
+        if (Math.abs((prev.yaw || 0) - yaw) < 0.2) continue;
+        const dist = Math.hypot(prev.x - x, prev.z - z);
+        if (dist > (prev.length + length) * 0.65) continue;
+        const prevTop = prev.hostY + prev.riseAbove;
+        if (Math.abs(topY - prevTop) < 0.28) {
+          conflict = true;
+          break;
+        }
+      }
+      if (!conflict) break;
+      rise += kind === "cliff" ? 0.36 : 0.28;
+    }
+    return rise;
+  };
+
+  const hasPistonOnSide = (host: CoursePlatform, side: -1 | 1): boolean => {
+    const { fx, fz } = forwardVec(host.yaw || 0);
+    for (const pist of pistons) {
+      const dx = pist.x - host.x;
+      const dz = pist.z - host.z;
+      const along = Math.abs(dx * fx + dz * fz);
+      if (along < host.length * 0.5 + 2.5 && Math.abs(pist.y - host.y) < 3.0) {
+        if (pist.side === side) return true;
+      }
+    }
+    return false;
+  };
+
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    if (!solidHostKinds.has(p.kind)) continue;
+    if (isNearClimbZone(p.x, p.y, p.z, 6, 4)) continue;
+
+    const yaw = p.yaw || 0;
+    const { fx, fz, rx, rz } = forwardVec(yaw);
+    const isCorner = p.id.includes("corner");
+    const isNarrow = p.width <= 10.5;
+    const isFinish = p.kind === "finish";
+
+    if (p.kind === "ramp") {
+      const yStart = p.yStart ?? p.y;
+      const yEnd = p.yEnd ?? p.y;
+      const rise = yEnd - yStart;
+      const slopeLen = Math.hypot(p.length, rise);
+      const slopeAngle = Math.atan2(rise, p.length);
+      const midY = (yStart + yEnd) * 0.5;
+      const minY = Math.min(yStart, yEnd) - 4.5;
+      const maxY = Math.max(yStart, yEnd) + 2.25;
+      const yLo = Math.min(yStart, yEnd);
+      const yHi = Math.max(yStart, yEnd);
+
+      for (const side of [-1, 1] as const) {
+        const offsetLat = p.width * 0.5 + 1.95;
+        const slice = computeTrimmedWallSlice(
+          p,
+          side,
+          offsetLat,
+          2.8,
+          Math.max(1.2, p.length * 0.5 - 0.3),
+          yLo,
+          yHi,
+          0.92,
+        );
+        if (!slice) continue;
+        // Map trimmed horizontal slice back onto ramp slope length
+        const ratio = Math.min(1, slice.length / Math.max(1, p.length));
+        const wx = p.x + rx * side * offsetLat - fx * slice.zMid;
+        const wz = p.z + rz * side * offsetLat - fz * slice.zMid;
+        out.push({
+          id: `sw-ramp-${i}-${side > 0 ? "r" : "l"}`,
+          hostPlatformId: p.id,
+          kind: "ramp_bank",
+          side,
+          x: wx,
+          y: minY,
+          z: wz,
+          width: 2.8,
+          length: Math.max(2.0, slopeLen * ratio),
+          height: maxY - minY,
+          yaw,
+          hostY: midY,
+          riseAbove: 1.65,
+          slopeAngle,
+          midY,
+          solid: true,
+        });
+      }
+      continue;
+    }
+
+    const segLen = Math.max(2.0, p.length - 0.2);
+    for (const side of [-1, 1] as const) {
+      if (isCorner && isCornerExitSide(p, side)) continue;
+
+      const pistonHere = hasPistonOnSide(p, side);
+      const outerDist = p.width * 0.5 + (pistonHere ? 5.2 : 2.35);
+
+      if (isNarrow) {
+        const innerCheckX = p.x + rx * side * (p.width * 0.5 + 0.9);
+        const innerCheckZ = p.z + rz * side * (p.width * 0.5 + 0.9);
+        if (pointHitsOtherPlatform(p, innerCheckX, innerCheckZ, p.y, p.y, 0.7)) continue;
+        out.push({
+          id: `sw-skirt-${i}-${side > 0 ? "r" : "l"}`,
+          hostPlatformId: p.id,
+          kind: "skirt",
+          side,
+          x: p.x + rx * side * (p.width * 0.5 + 0.35),
+          y: p.y - 6.6,
+          z: p.z + rz * side * (p.width * 0.5 + 0.35),
+          width: 0.9,
+          length: segLen,
+          height: 6.5,
+          yaw,
+          hostY: p.y,
+          riseAbove: -0.1,
+          solid: false,
+        });
+        continue;
+      }
+
+      const curbLat = p.width * 0.5 + 0.42;
+      const curbSlice = computeTrimmedWallSlice(
+        p,
+        side,
+        curbLat,
+        0.82,
+        isCorner ? Math.max(1.2, p.length * 0.5 - 0.45) : segLen * 0.5,
+        p.y,
+        p.y,
+        0.92,
+        "curb",
+      );
+
+      if (curbSlice) {
+        const curbX = p.x + rx * side * curbLat - fx * curbSlice.zMid;
+        const curbZ = p.z + rz * side * curbLat - fz * curbSlice.zMid;
+        const hasPalisade = !isFinish && !isCorner && i % 3 === 1 && !pistonHere && curbSlice.length >= 6.5;
+        const rawCurbH = isCorner ? 0.68 : isFinish ? 0.92 : 1.05 + rng() * 0.25;
+        const curbH = adjustNonCoplanarRise("curb", curbX, curbZ, yaw, p.y, rawCurbH, curbSlice.length);
+        const curbTopOffset = curbH + (hasPalisade ? 1.89 : 0.28);
+        out.push({
+          id: `sw-curb-${i}-${side > 0 ? "r" : "l"}`,
+          hostPlatformId: p.id,
+          kind: "curb",
+          side,
+          x: curbX,
+          y: p.y - 4.8,
+          z: curbZ,
+          width: 0.82,
+          length: curbSlice.length,
+          height: 4.8 + curbTopOffset,
+          yaw,
+          hostY: p.y,
+          riseAbove: curbH,
+          hasPalisade,
+          isFinish,
+          isCorner,
+          solid: true,
+        });
+      }
+
+      const cliffW = isFinish ? 3.2 : 3.6 + rng() * 0.9;
+      const cliffLat = outerDist + cliffW * 0.5 - 1.0;
+      const cliffSlice = computeTrimmedWallSlice(
+        p,
+        side,
+        cliffLat,
+        cliffW,
+        isCorner ? Math.max(1.2, p.length * 0.5 - 0.35) : segLen * 0.5,
+        p.y,
+        p.y,
+        1.15,
+        "cliff",
+      );
+      if (cliffSlice) {
+        const cliffX = p.x + rx * side * cliffLat - fx * cliffSlice.zMid;
+        const cliffZ = p.z + rz * side * cliffLat - fz * cliffSlice.zMid;
+        if (!isNearClimbZone(cliffX, p.y, cliffZ, 11, 6)) {
+          const rawRiseAbove = isCorner
+            ? 1.15
+            : isFinish
+              ? 3.2
+              : pistonHere
+                ? 4.1
+                : 2.3 + rng() * 2.15;
+          const riseAbove = adjustNonCoplanarRise("cliff", cliffX, cliffZ, yaw, p.y, rawRiseAbove, cliffSlice.length);
+          out.push({
+            id: `sw-cliff-${i}-${side > 0 ? "r" : "l"}`,
+            hostPlatformId: p.id,
+            kind: "cliff",
+            side,
+            x: cliffX,
+            y: p.y - sharedCliffDrop,
+            z: cliffZ,
+            width: cliffW,
+            length: cliffSlice.length,
+            height: sharedCliffDrop + riseAbove + 0.95,
+            yaw,
+            hostY: p.y,
+            riseAbove,
+            isFinish,
+            isCorner,
+            outerDist,
+            solid: true,
+          });
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+export function buildRunnerCourse(level: number, worldOptions?: WorldCourseOptions): RunnerCourse {
+  const b = new CourseBuilder(level, worldOptions);
   const p = b.profile;
-  const theme = COURSE_THEMES[b.lvl] || COURSE_THEMES[1];
+  const baseTheme = COURSE_THEMES[b.lvl] || COURSE_THEMES[1];
+  const theme: CourseTheme = worldOptions?.themeOverride
+    ? {
+        ...baseTheme,
+        ...worldOptions.themeOverride,
+        id: worldOptions.worldId || worldOptions.themeOverride.id || baseTheme.id,
+      }
+    : baseTheme;
   const HALF_PI = Math.PI / 2;
+  const obsSet = new Set(worldOptions?.obstacleSet || []);
+  const lenRatio = worldOptions?.length ? Math.max(0.84, Math.min(1.26, worldOptions.length / 340)) : 1.0;
 
   b.addStartPlaza(28.0, 22.0);
 
@@ -2177,11 +3037,20 @@ export function buildRunnerCourse(level: number): RunnerCourse {
     }
   };
 
-  // Monotonically advancing North/East/West serpentine path so 3x longer sections NEVER self-intersect!
+  // Monotonically advancing North/East/West serpentine paths (cumulative yaw stays within [-90°, +90°] so tracks NEVER self-intersect!)
+  const isJungle = worldOptions?.worldId === "jungle";
+  const wLvlIdx = worldOptions?.levelIndex || 1;
+  const jungleTurnPlans: Record<number, number[]> = {
+    1: [0, -HALF_PI, HALF_PI, 0, HALF_PI, -HALF_PI, 0, -HALF_PI, HALF_PI, 0],
+    2: [0, HALF_PI, 0, -HALF_PI, -HALF_PI, 0, HALF_PI, HALF_PI, -HALF_PI, 0],
+    3: [0, -HALF_PI, HALF_PI, HALF_PI, -HALF_PI, -HALF_PI, HALF_PI, HALF_PI, -HALF_PI, -HALF_PI],
+  };
   const turnPlan: number[] =
-    b.lvl % 2 === 1
-      ? [0, -HALF_PI, HALF_PI, HALF_PI, -HALF_PI, 0, -HALF_PI, HALF_PI, HALF_PI, -HALF_PI]
-      : [0, HALF_PI, -HALF_PI, -HALF_PI, HALF_PI, 0, HALF_PI, -HALF_PI, -HALF_PI, HALF_PI];
+    isJungle && jungleTurnPlans[wLvlIdx]
+      ? jungleTurnPlans[wLvlIdx]
+      : b.lvl % 2 === 1
+        ? [0, -HALF_PI, HALF_PI, HALF_PI, -HALF_PI, 0, -HALF_PI, HALF_PI, HALF_PI, -HALF_PI]
+        : [0, HALF_PI, -HALF_PI, -HALF_PI, HALF_PI, 0, HALF_PI, -HALF_PI, -HALF_PI, HALF_PI];
 
   const tntGateSlots = p.isHardcore
     ? new Set([0, 1, 2, 3, 4, 6, 7, 8])
@@ -2191,7 +3060,38 @@ export function buildRunnerCourse(level: number): RunnerCourse {
     [4, 1],
     [8, 2],
   ]);
-  const climbGateSlots = p.isHardcore ? new Set([2, 6]) : new Set([b.lvl % 2 === 1 ? 5 : 3]);
+  const climbGateSlots = isJungle
+    ? wLvlIdx === 1
+      ? new Set([3])
+      : wLvlIdx === 2
+        ? new Set([4])
+        : new Set([6])
+    : p.isHardcore
+      ? new Set([2, 6])
+      : new Set([b.lvl % 2 === 1 ? 5 : 3]);
+
+  const jungleVariantSeq: Record<number, number[]> = {
+    1: [1, 0, 3, 2, 4, 0, 1, 2, 3, 4],
+    2: [3, 2, 1, 4, 0, 3, 4, 1, 2, 0],
+    3: [4, 3, 2, 1, 4, 2, 0, 3, 1, 2],
+  };
+
+  const pickVariantForWorld = (gateIdx: number, defaultVariant: number): number => {
+    if (isJungle && jungleVariantSeq[wLvlIdx]) {
+      return jungleVariantSeq[wLvlIdx][gateIdx % jungleVariantSeq[wLvlIdx].length];
+    }
+    if (!obsSet.size || gateIdx === 1) return defaultVariant;
+    if (obsSet.has("spike_trap") || obsSet.has("crumbling") || obsSet.has("hex")) {
+      return gateIdx % 3 === 0 ? 4 : gateIdx % 3 === 1 ? 1 : 0;
+    }
+    if (obsSet.has("ice") || obsSet.has("seesaw")) {
+      return gateIdx % 3 === 0 ? 2 : gateIdx % 3 === 1 ? 3 : 0;
+    }
+    if (obsSet.has("balance_beam") || obsSet.has("choke") || obsSet.has("piston")) {
+      return gateIdx % 3 === 0 ? 0 : gateIdx % 3 === 1 ? 2 : 1;
+    }
+    return defaultVariant;
+  };
 
   for (let gateIdx = 0; gateIdx < 10; gateIdx++) {
     const tYaw = turnPlan[gateIdx];
@@ -2199,7 +3099,8 @@ export function buildRunnerCourse(level: number): RunnerCourse {
       b.addTurn(tYaw, 23.0);
     }
 
-    const variant = gateIdx === 1 ? 1 : (gateIdx + b.lvl) % 5;
+    const baseVariant = gateIdx === 1 ? 1 : (gateIdx + b.lvl) % 5;
+    const variant = pickVariantForWorld(gateIdx, baseVariant);
     const isClimb = climbGateSlots.has(gateIdx);
     const orbIdx = orbSlots.get(gateIdx);
 
@@ -2208,6 +3109,77 @@ export function buildRunnerCourse(level: number): RunnerCourse {
       orb: orbIdx !== undefined ? levelOrbs[orbIdx] : undefined,
       climbTower: isClimb,
     });
+
+    // World-specific obstacle accents & length/checkpoint adjustments
+    if (worldOptions) {
+      const isJungleWorld = worldOptions.worldId === "jungle";
+      if (isJungleWorld && !isClimb) {
+        if (wLvlIdx === 2 && (gateIdx === 1 || gateIdx === 5)) {
+          // Iconic swingable vine gorges matching "2 · Lianen-Schlucht"
+          b.addVineCanyon(gateIdx === 1 ? 2 : 3, 10.6, Math.max(16.0, p.trackWidth - 2.0));
+        } else if (gateIdx === 1 || gateIdx === 5) {
+          // Canopy timber balance log with flanking star reward
+          const logBeam = b.addBalanceBeam(12 + Math.min(4, b.lvl * 2), Math.max(3.6, p.beamWidth - 0.35), {
+            gapBefore: 1.35,
+            laser: false,
+          });
+          b.addStarRowOnSegment(logBeam.x, logBeam.y, logBeam.z, b.yaw, 0, 0, 3, 0);
+        } else if (gateIdx === 3) {
+          // Canopy jump-pad vault leading into a pendulum totem landing
+          const padLand = b.addJumpPadVault(
+            8.5,
+            Math.max(14.0, p.trackWidth - 2.0),
+            6.8,
+            2.1,
+            15.0,
+            p.trackWidth,
+            18.8,
+          );
+          b.addPendulumAt(padLand.x, padLand.y, padLand.z, b.yaw, 0.35, 1.35 + (b.lvl - 1) * 0.12);
+          b.addStarRowOnSegment(padLand.x, padLand.y, padLand.z, b.yaw, -5.0, 5.0, 3, 0);
+        } else if (gateIdx === 7 && (worldOptions.difficulty || b.lvl) >= 2) {
+          // Twin vine-pendulum canyon run
+          const canyon = b.addStraight(18, Math.max(15.0, p.trackWidth - 1.5), { gapBefore: 1.3 });
+          const { fx, fz } = forwardVec(b.yaw);
+          b.addPendulumAt(canyon.x - fx * 4.5, canyon.y, canyon.z - fz * 4.5, b.yaw, 0.1, 1.48);
+          b.addPendulumAt(canyon.x + fx * 4.5, canyon.y, canyon.z + fz * 4.5, b.yaw, 1.65, 1.52);
+          b.addBumperPairAt(canyon.x, canyon.y, canyon.z, b.yaw, 4.9, 1.9, 19.5);
+        }
+      } else if (lenRatio > 1.04 && gateIdx % 3 === 0) {
+        const extraSeg = b.addStraight(Math.round(10 * (lenRatio - 0.9)), p.trackWidth, { gapBefore: 1.3 });
+        if (obsSet.has("spike_trap") || obsSet.has("laser_trap")) {
+          b.addSpikeTrapAt(extraSeg.x, extraSeg.y, extraSeg.z, b.yaw, { width: 7.4, length: 4.0, phase: gateIdx * 0.5 });
+        } else if (obsSet.has("bumper")) {
+          b.addBumperPairAt(extraSeg.x, extraSeg.y, extraSeg.z, b.yaw, 4.6, 2.0, 20.5);
+        } else if (obsSet.has("pendulum")) {
+          b.addPendulumAt(extraSeg.x, extraSeg.y, extraSeg.z, b.yaw, 0.3, 1.4);
+        }
+      }
+      if (obsSet.has("ice") && gateIdx % 4 === 2) {
+        const iceStretch = b.addIceLane(12, p.trackWidth, 1.2);
+        b.addStarRowOnSegment(iceStretch.x, iceStretch.y, iceStretch.z, b.yaw, -4, 4, 3, 0);
+        b.addFallingIcicleAt(iceStretch.x, iceStretch.y, iceStretch.z, b.yaw, { phase: gateIdx * 0.7 });
+      }
+      // Signature biome-specific hazards on the 3D main winding track too!
+      if (!isClimb && gateIdx % 3 === 2) {
+        const trapSeg = b.addStraight(14, p.trackWidth, { gapBefore: 1.2 });
+        if (worldOptions.worldId === "jungle") {
+          b.addDartTrapAt(trapSeg.x, trapSeg.y, trapSeg.z, b.yaw, { side: gateIdx % 2 === 0 ? -1 : 1, span: p.trackWidth + 2, phase: gateIdx * 0.5 });
+        } else if (worldOptions.worldId === "ice_cave") {
+          b.addFallingIcicleAt(trapSeg.x, trapSeg.y, trapSeg.z, b.yaw, { phase: gateIdx * 0.6 });
+        } else if (worldOptions.worldId === "lava_volcano") {
+          b.addFlameJetAt(trapSeg.x, trapSeg.y, trapSeg.z, b.yaw, { phase: gateIdx * 0.55 });
+        } else if (worldOptions.worldId === "ruins") {
+          b.addCrushingSlabAt(trapSeg.x, trapSeg.y, trapSeg.z, b.yaw, { width: Math.min(8.4, p.trackWidth * 0.55), length: 4.4, phase: gateIdx * 0.65 });
+        }
+      }
+      if (worldOptions.checkpoints && worldOptions.checkpoints >= 4 && gateIdx === 4) {
+        b.addMidCheckpoint(18.0, 5.5, 1.2);
+      }
+      if (worldOptions.checkpoints && worldOptions.checkpoints >= 5 && gateIdx === 7) {
+        b.addMidCheckpoint(18.0, 5.5, 1.2);
+      }
+    }
 
     if (gateIdx === 1 || gateIdx === 4 || gateIdx === 7) {
       b.addChoiceWallGate(gateIdx);
@@ -2220,13 +3192,39 @@ export function buildRunnerCourse(level: number): RunnerCourse {
 
   const finR = b.addRamp(14, 1.8, p.trackWidth, 1.5);
   b.addBoostAt(finR.x, (finR.yStart! + finR.yEnd!) * 0.5, finR.z, finR.yaw!);
-  if (p.lasersEnabled) {
+  if (p.lasersEnabled || obsSet.has("laser_trap")) {
     b.addLaserTrapAt(finR.x, (finR.yStart! + finR.yEnd!) * 0.5, finR.z, finR.yaw!, {
       laserMode: p.isHardcore ? "sweep" : "pulse",
       phase: 1.2,
     });
   }
   b.addJumpPadVault(10.0, p.trackWidth, 7.4, 2.3, 12.0, p.trackWidth, 19.2);
+
+  if (worldOptions?.boss) {
+    const bossCfg = worldOptions.boss;
+    const isJungleBoss = worldOptions.worldId === "jungle";
+    const arenaLen = isJungleBoss ? 26.0 : 22.0;
+    const arenaW = isJungleBoss ? Math.max(27.0, p.trackWidth + 4.5) : Math.max(24.0, p.trackWidth + 2.5);
+    const arena = b.addStraight(arenaLen, arenaW, { gapBefore: 1.4 });
+    arena.colorOverride = theme.trackTrim;
+    b.addBoostAt(arena.x, arena.y, arena.z, b.yaw);
+    if (isJungleBoss) {
+      b.addBumperPairAt(arena.x, arena.y, arena.z, b.yaw, 9.2, 2.2, 18.5);
+    }
+    b.addEnemyAt(bossCfg.enemyKind, arena.x, arena.y, arena.z, b.yaw, {
+      patrolAxis: "lateral",
+      patrolSpan: isJungleBoss ? 8.4 : 7.4,
+      speed: bossCfg.speed ?? 5.2,
+      radius: bossCfg.radius ?? 1.55,
+      height: bossCfg.height ?? 2.55,
+      knockForce: bossCfg.knockForce ?? 18.0,
+      isBoss: true,
+      bossNameKey: bossCfg.nameKey,
+      bossScale: bossCfg.scale ?? 1.72,
+    });
+    b.addStarRowOnSegment(arena.x, arena.y, arena.z, b.yaw, -8.0, 8.0, 5, 0);
+  }
+
   return b.build(theme);
 }
 
@@ -2287,6 +3285,70 @@ export function getPlatformTransformAt(p: CoursePlatform, timeSec: number): Plat
     vy: p.moveAxis === "y" ? vel : 0,
     vz: p.moveAxis === "z" ? vel : 0,
   };
+}
+
+export interface VineTipSample {
+  angle: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+/** Single source of truth for a swinging jungle vine's angle, tip position, and tip velocity. */
+export function getVineTipPositionAt(vine: CourseVine, timeSec: number): VineTipSample {
+  const w = vine.swingSpeed || 1.55;
+  const phase = vine.phase || 0;
+  const amp = vine.swingAmp || 0.44;
+  const theta = timeSec * w + phase;
+  const angle = Math.sin(theta) * amp;
+  const angVel = Math.cos(theta) * amp * w;
+  const { fx, fz } = forwardVec(vine.yaw || 0);
+  const sinA = Math.sin(angle);
+  const cosA = Math.cos(angle);
+  const horiz = vine.length * sinA;
+  const x = vine.pivotX + fx * horiz;
+  const y = vine.pivotY - vine.length * cosA;
+  const z = vine.pivotZ + fz * horiz;
+  const vHoriz = vine.length * cosA * angVel;
+  return {
+    angle,
+    x,
+    y,
+    z,
+    vx: fx * vHoriz,
+    vy: vine.length * sinA * angVel,
+    vz: fz * vHoriz,
+  };
+}
+
+/** Finds the closest grabbable swinging vine tip near the player's hands/body. */
+export function findGrabbableVine(
+  course: RunnerCourse,
+  px: number,
+  py: number,
+  pz: number,
+  timeSec: number,
+  ignoreVineId?: string | null,
+): { vine: CourseVine; tip: VineTipSample } | null {
+  const vines = course.vines || [];
+  let best: { vine: CourseVine; tip: VineTipSample } | null = null;
+  let bestDist = Infinity;
+  for (const vine of vines) {
+    if (ignoreVineId && vine.id === ignoreVineId) continue;
+    const tip = getVineTipPositionAt(vine, timeSec);
+    const hDist = Math.hypot(px - tip.x, pz - tip.z);
+    if (hDist <= 2.65 && py >= tip.y - 2.9 && py <= tip.y + 2.4) {
+      const score = hDist + Math.abs(py - tip.y) * 0.45;
+      if (score < bestDist) {
+        bestDist = score;
+        best = { vine, tip };
+      }
+    }
+  }
+  return best;
 }
 
 export interface SurfaceSample {
@@ -2546,6 +3608,7 @@ export function evaluateSolidBlockCollisions(
     wall: CourseWall | null;
     platform: CoursePlatform | null;
     wallJump: boolean;
+    allowCeiling?: boolean;
   }
 
   const boxes: SolidBox[] = [];
@@ -2561,6 +3624,25 @@ export function evaluateSolidBlockCollisions(
       wall,
       platform: null,
       wallJump: Boolean(wall.wallJump),
+      allowCeiling: true,
+    });
+  }
+
+  // Crash-style textured corridor side walls (curbs, cliffs & ramp banks) block horizontal clipping
+  for (const sw of course.sideWalls || []) {
+    if (!sw.solid) continue;
+    boxes.push({
+      x: sw.x,
+      z: sw.z,
+      yaw: sw.yaw || 0,
+      halfW: sw.width * 0.5,
+      halfL: sw.length * 0.5,
+      yMin: sw.y,
+      yMax: sw.y + sw.height,
+      wall: null,
+      platform: null,
+      wallJump: false,
+      allowCeiling: false,
     });
   }
 
@@ -2591,6 +3673,7 @@ export function evaluateSolidBlockCollisions(
         wall: null,
         platform: plat,
         wallJump: false,
+        allowCeiling: true,
       });
     }
   }
@@ -2612,7 +3695,7 @@ export function evaluateSolidBlockCollisions(
       const penBot = ryPos + playerHeight - box.yMin;
 
       // Head-bonk against underside of elevated ledge or chimney wall while rising
-      if (playerVy > 0.1 && penBot > 0 && penBot < 0.72 && penBot <= Math.min(penX, penZ) + 0.22) {
+      if (box.allowCeiling !== false && playerVy > 0.1 && penBot > 0 && penBot < 0.72 && penBot <= Math.min(penX, penZ) + 0.22) {
         ryPos = box.yMin - playerHeight - 0.01;
         outNy = -1;
         hitCeiling = true;
@@ -2677,11 +3760,11 @@ export function getActiveClimbZone(
     const { lx, lz } = worldToLocalXZ(px, pz, zone.x, zone.z, zone.yaw);
     const halfL = zone.length * 0.5;
     if (
-      Math.abs(lx) <= zone.corridorWidth * 0.95 &&
+      Math.abs(lx) <= zone.corridorWidth * 1.05 &&
       lz <= halfL + 2.0 &&
-      lz >= -halfL - 1.0 &&
+      lz >= -halfL - 1.5 &&
       py >= zone.yBase - 3.5 &&
-      py <= zone.yTop + 4.8
+      py <= zone.yTop + 14.0
     ) {
       if (py >= zone.yTop - 0.35 && lz <= -halfL + 3.2) {
         return null;
@@ -2865,7 +3948,11 @@ export interface ObstacleHitResult {
     | "jumppad"
     | "piston"
     | "spike_trap"
-    | "laser_trap";
+    | "laser_trap"
+    | "dart_trap"
+    | "falling_icicle"
+    | "flame_jet"
+    | "crushing_slab";
   obstacleId: string;
   knockVx: number;
   knockVy: number;
@@ -2925,6 +4012,150 @@ export function getLaserTrapStateAt(obs: CourseObstacle, timeSec: number): Laser
   const active = cycleT < activeDur;
   const telegraph = !active && cycleT >= period - teleDur;
   return { active, telegraph, beamY, beamOffsetFwd: 0, span };
+}
+
+export interface DartTrapState {
+  active: boolean;
+  telegraph: boolean;
+  dartLat: number;
+  dartX: number;
+  dartY: number;
+  dartZ: number;
+  dir: number;
+  span: number;
+}
+
+export function getDartTrapStateAt(obs: CourseObstacle, timeSec: number): DartTrapState {
+  const period = Math.max(1.6, obs.cyclePeriod ?? 2.65);
+  const activeDur = Math.min(period * 0.5, obs.activeDuration ?? 0.9);
+  const teleDur = Math.min(period - activeDur - 0.1, obs.telegraphDuration ?? 0.58);
+  const raw = (timeSec + (obs.phase ?? 0)) % period;
+  const cycleT = raw < 0 ? raw + period : raw;
+  const side: -1 | 1 = obs.side === 1 ? 1 : -1;
+  const dir = -side;
+  const span = obs.laserSpan ?? 18.0;
+  const startLat = side * (span * 0.5);
+  const active = cycleT < activeDur;
+  const telegraph = !active && cycleT >= period - teleDur;
+  const frac = active ? cycleT / Math.max(0.05, activeDur) : 0;
+  const dartLat = active ? startLat + dir * frac * span : startLat;
+  const { rx, rz } = forwardVec(obs.yaw || 0);
+  const dartY = obs.y + (obs.laserHeight ?? 0.95);
+  return {
+    active,
+    telegraph,
+    dartLat,
+    dartX: obs.x + rx * dartLat,
+    dartY,
+    dartZ: obs.z + rz * dartLat,
+    dir,
+    span,
+  };
+}
+
+export interface IcicleTrapState {
+  state: "hanging" | "telegraph" | "falling" | "shattered" | "regrow";
+  icicleY: number;
+  dropFrac: number;
+  shake: number;
+  warningAlpha: number;
+}
+
+export function getIcicleTrapStateAt(obs: CourseObstacle, timeSec: number): IcicleTrapState {
+  const period = Math.max(2.0, obs.cyclePeriod ?? 3.1);
+  const dropH = obs.dropHeight ?? 8.6;
+  const raw = (timeSec + (obs.phase ?? 0)) % period;
+  const ct = raw < 0 ? raw + period : raw;
+  const teleEnd = 0.78;
+  const fallEnd = teleEnd + 0.42;
+  const shatterEnd = fallEnd + 0.48;
+  const regrowEnd = shatterEnd + 0.5;
+  if (ct < teleEnd) {
+    const t = ct / teleEnd;
+    return {
+      state: "telegraph",
+      icicleY: obs.y + dropH,
+      dropFrac: 0,
+      shake: Math.sin(t * Math.PI * 10) * 0.14 * t,
+      warningAlpha: 0.25 + 0.7 * t,
+    };
+  }
+  if (ct < fallEnd) {
+    const t = (ct - teleEnd) / (fallEnd - teleEnd);
+    const f = t * t;
+    return {
+      state: "falling",
+      icicleY: obs.y + dropH * (1 - f),
+      dropFrac: f,
+      shake: 0,
+      warningAlpha: 0.95,
+    };
+  }
+  if (ct < shatterEnd) {
+    return { state: "shattered", icicleY: obs.y, dropFrac: 1, shake: 0, warningAlpha: 0.15 };
+  }
+  if (ct < regrowEnd) {
+    const t = (ct - shatterEnd) / (regrowEnd - shatterEnd);
+    return { state: "regrow", icicleY: obs.y + dropH, dropFrac: 1 - t, shake: 0, warningAlpha: 0 };
+  }
+  return { state: "hanging", icicleY: obs.y + dropH, dropFrac: 0, shake: 0, warningAlpha: 0 };
+}
+
+export interface FlameJetState {
+  state: "idle" | "telegraph" | "active";
+  heightFrac: number;
+  glow: number;
+}
+
+export function getFlameJetStateAt(obs: CourseObstacle, timeSec: number): FlameJetState {
+  const period = Math.max(1.8, obs.cyclePeriod ?? 3.0);
+  const activeDur = Math.min(period * 0.45, obs.activeDuration ?? 1.0);
+  const teleDur = Math.min(period - activeDur - 0.15, obs.telegraphDuration ?? 0.65);
+  const raw = (timeSec + (obs.phase ?? 0)) % period;
+  const ct = raw < 0 ? raw + period : raw;
+  if (ct < activeDur) {
+    const ramp = Math.min(1, ct / 0.1, (activeDur - ct) / 0.16);
+    return { state: "active", heightFrac: Math.max(0.2, ramp), glow: 1 };
+  }
+  if (ct >= period - teleDur) {
+    const t = (ct - (period - teleDur)) / Math.max(0.05, teleDur);
+    return { state: "telegraph", heightFrac: 0.12 * t, glow: 0.3 + 0.7 * Math.abs(Math.sin(t * Math.PI * 3)) };
+  }
+  return { state: "idle", heightFrac: 0, glow: 0 };
+}
+
+export interface CrushingSlabState {
+  state: "up" | "telegraph" | "slam" | "hold" | "lift";
+  bottomY: number;
+  shake: number;
+  warningAlpha: number;
+}
+
+export function getCrushingSlabStateAt(obs: CourseObstacle, timeSec: number): CrushingSlabState {
+  const period = Math.max(2.4, obs.cyclePeriod ?? 3.5);
+  const dropH = obs.dropHeight ?? 6.4;
+  const raw = (timeSec + (obs.phase ?? 0)) % period;
+  const ct = raw < 0 ? raw + period : raw;
+  const teleEnd = 0.8;
+  const slamEnd = teleEnd + 0.24;
+  const holdEnd = slamEnd + 0.58;
+  const liftEnd = holdEnd + 0.9;
+  if (ct < teleEnd) {
+    const t = ct / teleEnd;
+    return { state: "telegraph", bottomY: obs.y + dropH, shake: Math.sin(t * Math.PI * 8) * 0.12 * t, warningAlpha: 0.2 + 0.7 * t };
+  }
+  if (ct < slamEnd) {
+    const t = (ct - teleEnd) / (slamEnd - teleEnd);
+    return { state: "slam", bottomY: obs.y + dropH * (1 - t * t), shake: 0, warningAlpha: 1 };
+  }
+  if (ct < holdEnd) {
+    return { state: "hold", bottomY: obs.y, shake: 0, warningAlpha: 0.65 };
+  }
+  if (ct < liftEnd) {
+    const t = (ct - holdEnd) / (liftEnd - holdEnd);
+    return { state: "lift", bottomY: obs.y + dropH * t, shake: 0, warningAlpha: 0.2 * (1 - t) };
+  }
+  return { state: "up", bottomY: obs.y + dropH, shake: 0, warningAlpha: 0 };
 }
 
 export function getSpinnerAngle(obs: CourseObstacle, timeSec: number): number {
@@ -3190,6 +4421,91 @@ export function evaluateObstacleCollisions(
           knockVx: fx * pushSign * (force * 0.72),
           knockVy: 9.8,
           knockVz: fz * pushSign * (force * 0.72),
+          isHazard: true,
+        };
+      }
+      continue;
+    }
+
+    if (obs.kind === "dart_trap") {
+      const dt = getDartTrapStateAt(obs, timeSec);
+      if (!dt.active) continue;
+      const dx = px - dt.dartX;
+      const dz = pz - dt.dartZ;
+      if (Math.hypot(dx, dz) <= 0.72 + playerRadius && py <= dt.dartY + 0.42 && py + playerHeight >= dt.dartY - 0.35) {
+        const { rx, rz } = forwardVec(obs.yaw || 0);
+        const force = obs.knockForce ?? 19.5;
+        return {
+          kind: "dart_trap",
+          obstacleId: obs.id,
+          knockVx: rx * dt.dir * force,
+          knockVy: 8.8,
+          knockVz: rz * dt.dir * force,
+          isHazard: true,
+        };
+      }
+      continue;
+    }
+
+    if (obs.kind === "falling_icicle") {
+      const ic = getIcicleTrapStateAt(obs, timeSec);
+      if (ic.state !== "falling") continue;
+      const rad = (obs.radius ?? 1.45) + playerRadius * 0.45;
+      const dx = px - obs.x;
+      const dz = pz - obs.z;
+      if (Math.hypot(dx, dz) <= rad && py <= ic.icicleY + 2.4 && py + playerHeight >= ic.icicleY - 0.4) {
+        const len = Math.hypot(dx, dz) || 1;
+        const force = obs.knockForce ?? 18.0;
+        return {
+          kind: "falling_icicle",
+          obstacleId: obs.id,
+          knockVx: (dx / len) * force * 0.6,
+          knockVy: 8.0,
+          knockVz: (dz / len) * force * 0.6,
+          isHazard: true,
+        };
+      }
+      continue;
+    }
+
+    if (obs.kind === "flame_jet") {
+      const fj = getFlameJetStateAt(obs, timeSec);
+      if (fj.state !== "active") continue;
+      const rad = (obs.radius ?? 1.75) + playerRadius * 0.3;
+      const flameTop = obs.y + (obs.height ?? 5.4) * fj.heightFrac;
+      const dx = px - obs.x;
+      const dz = pz - obs.z;
+      if (Math.hypot(dx, dz) <= rad && py <= flameTop && py + playerHeight >= obs.y) {
+        const { fx, fz } = forwardVec(obs.yaw || 0);
+        const force = obs.knockForce ?? 21.5;
+        return {
+          kind: "flame_jet",
+          obstacleId: obs.id,
+          knockVx: -fx * (force * 0.55),
+          knockVy: 13.8,
+          knockVz: -fz * (force * 0.55),
+          isHazard: true,
+        };
+      }
+      continue;
+    }
+
+    if (obs.kind === "crushing_slab") {
+      const cs = getCrushingSlabStateAt(obs, timeSec);
+      if (cs.state !== "slam" && cs.state !== "hold") continue;
+      const yaw = obs.yaw || 0;
+      const { lx, lz } = worldToLocalXZ(px, pz, obs.x, obs.z, yaw);
+      const hw = (obs.width ?? 7.8) * 0.5 + playerRadius * 0.35;
+      const hl = (obs.length ?? 4.2) * 0.5 + playerRadius * 0.35;
+      if (Math.abs(lx) <= hw && Math.abs(lz) <= hl && py <= cs.bottomY + (obs.height ?? 2.2) && py + playerHeight >= cs.bottomY) {
+        const { fx, fz } = forwardVec(yaw);
+        const force = obs.knockForce ?? 22.0;
+        return {
+          kind: "crushing_slab",
+          obstacleId: obs.id,
+          knockVx: -fx * (force * 0.65),
+          knockVy: 9.0,
+          knockVz: -fz * (force * 0.65),
           isHazard: true,
         };
       }

@@ -239,6 +239,7 @@ export function sanitizeAppearance(raw) {
     bottomStyle: sanitizeEnum(src.bottomStyle, AVATAR_OPTIONS.bottomStyles, 0),
     bottomColor: sanitizeHex(src.bottomColor, AVATAR_OPTIONS.bottomColors, 0),
     shoeColor: sanitizeHex(src.shoeColor, AVATAR_OPTIONS.shoeColors, 0),
+    specialSkin: src.specialSkin === "setsna_supermoto" ? "setsna_supermoto" : "",
   };
 }
 
@@ -314,6 +315,7 @@ export function appearanceSignature(appearance) {
     a.bottomStyle,
     a.bottomColor,
     a.shoeColor,
+    a.specialSkin || "",
   ].join("|");
 }
 
@@ -972,6 +974,333 @@ function disposeObjectGeometries(group) {
   }
 }
 
+function disposeObjectTree(obj) {
+  if (!obj) return;
+  const seenMats = new Set();
+  obj.traverse((child) => {
+    if (child.isMesh) {
+      if (child.geometry) child.geometry.dispose();
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        if (m && !seenMats.has(m)) {
+          seenMats.add(m);
+          if (typeof m.dispose === "function") m.dispose();
+        }
+      }
+    }
+  });
+  while (obj.children.length > 0) {
+    obj.remove(obj.children[0]);
+  }
+}
+
+/**
+ * Builds the unlockable "setsna" Supermoto motorcycle + rider skin matching the
+ * matte charcoal-black & racing orange-red trellis colorway. Front faces +Z;
+ * wheeliePivot is anchored at the rear axle so negative rotation.x lifts the
+ * front wheel cleanly off the ground while keeping the rear tire planted.
+ */
+function buildSetsnaSupermotoRig() {
+  const wheelR = 0.34;
+  const rearZ = -0.68;
+  const frontZ = 0.72;
+
+  const container = new THREE.Group();
+  container.name = "setsna-supermoto-skin";
+
+  const wheeliePivot = new THREE.Group();
+  wheeliePivot.name = "moto-wheelie-pivot";
+  wheeliePivot.position.set(0, wheelR, rearZ);
+  container.add(wheeliePivot);
+
+  // Bike frame origin offset back to ground-center coordinates inside wheeliePivot
+  const bike = new THREE.Group();
+  bike.name = "moto-chassis";
+  bike.position.set(0, -wheelR, -rearZ);
+  wheeliePivot.add(bike);
+
+  // Materials matching the reference screenshots
+  const mTire = new THREE.MeshStandardMaterial({ color: 0x13161b, roughness: 0.92, metalness: 0.05 });
+  const mRimOrange = new THREE.MeshStandardMaterial({
+    color: 0xff3b0a,
+    emissive: 0x5c1100,
+    emissiveIntensity: 0.35,
+    roughness: 0.28,
+    metalness: 0.65,
+  });
+  const mFrameOrange = new THREE.MeshStandardMaterial({
+    color: 0xfc4312,
+    emissive: 0x4a0d00,
+    emissiveIntensity: 0.22,
+    roughness: 0.32,
+    metalness: 0.5,
+  });
+  const mBodyDark = new THREE.MeshStandardMaterial({ color: 0x222831, roughness: 0.48, metalness: 0.28 });
+  const mBodySlate = new THREE.MeshStandardMaterial({ color: 0x353e4a, roughness: 0.45, metalness: 0.32 });
+  const mBlack = new THREE.MeshStandardMaterial({ color: 0x14171c, roughness: 0.68, metalness: 0.2 });
+  const mEngine = new THREE.MeshStandardMaterial({ color: 0x1c2026, roughness: 0.52, metalness: 0.58 });
+  const mForkBronze = new THREE.MeshStandardMaterial({ color: 0x332d30, roughness: 0.34, metalness: 0.72 });
+  const mChrome = new THREE.MeshStandardMaterial({ color: 0xcbd2da, roughness: 0.22, metalness: 0.85 });
+  const mHeadlight = new THREE.MeshStandardMaterial({
+    color: 0xf8fbff,
+    emissive: 0xdbeeff,
+    emissiveIntensity: 1.4,
+    roughness: 0.12,
+    metalness: 0.1,
+  });
+  const mTailLight = new THREE.MeshStandardMaterial({
+    color: 0xff2b2b,
+    emissive: 0xe61919,
+    emissiveIntensity: 1.2,
+    roughness: 0.2,
+  });
+
+  // Rider materials (black hoodie, slate-grey jeans, black/white sneakers, red/white/black MX helmet, orange goggles)
+  const mHoodie = new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 0.86, metalness: 0.04 });
+  const mJeans = new THREE.MeshStandardMaterial({ color: 0x3c4755, roughness: 0.88, metalness: 0.04 });
+  const mWhite = new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.55, metalness: 0.05 });
+  const mHelmetBlack = new THREE.MeshStandardMaterial({ color: 0x181b20, roughness: 0.28, metalness: 0.25 });
+  const mHelmetRed = new THREE.MeshStandardMaterial({ color: 0xd92638, roughness: 0.3, metalness: 0.2 });
+  const mGoggles = new THREE.MeshStandardMaterial({
+    color: 0xff5a14,
+    emissive: 0xd43800,
+    emissiveIntensity: 0.65,
+    roughness: 0.12,
+    metalness: 0.82,
+  });
+  const mSkin = new THREE.MeshStandardMaterial({ color: 0xd99e78, roughness: 0.75 });
+
+  function addBox(parent, w, h, d, mat, x, y, z, rx = 0, ry = 0, rz = 0, cast = true) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
+    mesh.castShadow = cast;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function makeWheel(zPos, tireTube = 0.085, isFront = false) {
+    const wGroup = new THREE.Group();
+    wGroup.position.set(0, wheelR, zPos);
+    wGroup.castShadow = true;
+
+    // Thick black supermoto tire (torus oriented in YZ plane -> rotateY PI/2)
+    const tireGeo = new THREE.TorusGeometry(wheelR - tireTube * 0.78, tireTube, 10, 22);
+    const tire = new THREE.Mesh(tireGeo, mTire);
+    tire.rotation.y = Math.PI / 2;
+    tire.castShadow = true;
+    wGroup.add(tire);
+
+    // Vivid orange-red anodized inner rim
+    const rimGeo = new THREE.TorusGeometry(wheelR - tireTube * 1.48, 0.032, 8, 20);
+    const rim = new THREE.Mesh(rimGeo, mRimOrange);
+    rim.rotation.y = Math.PI / 2;
+    wGroup.add(rim);
+
+    // Rim lip plates for unmistakable orange side ring pop (visible from 3/4 & side)
+    const lipGeo = new THREE.RingGeometry(wheelR - 0.175, wheelR - 0.102, 20);
+    const lipMat = mRimOrange.clone();
+    lipMat.side = THREE.DoubleSide;
+    const lipL = new THREE.Mesh(lipGeo, lipMat);
+    lipL.rotation.y = Math.PI / 2;
+    lipL.position.x = 0.056;
+    const lipR = new THREE.Mesh(lipGeo, lipMat);
+    lipR.rotation.y = Math.PI / 2;
+    lipR.position.x = -0.056;
+    wGroup.add(lipL, lipR);
+
+    // Hub + axle
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.16, 12), mBlack);
+    hub.rotation.z = Math.PI / 2;
+    wGroup.add(hub);
+
+    // Spokes (so spinning reads clearly!)
+    for (let i = 0; i < 6; i++) {
+      const sp = new THREE.Mesh(new THREE.BoxGeometry(0.016, wheelR * 1.25, 0.016), mChrome);
+      sp.rotation.x = (i / 6) * Math.PI;
+      wGroup.add(sp);
+    }
+
+    // Brake disc (larger front supermoto rotor!)
+    const discR = isFront ? 0.195 : 0.14;
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(discR, discR, 0.012, 16), mChrome);
+    disc.rotation.z = Math.PI / 2;
+    disc.position.x = isFront ? 0.088 : -0.082;
+    wGroup.add(disc);
+
+    bike.add(wGroup);
+    return wGroup;
+  }
+
+  const rearWheel = makeWheel(rearZ, 0.095, false);
+  const frontWheel = makeWheel(frontZ, 0.078, true);
+
+  // Swingarm (black aluminum beams from engine to rear axle)
+  for (const sx of [-0.115, 0.115]) {
+    addBox(bike, 0.042, 0.068, 0.58, mBlack, sx, 0.36, -0.39, -0.08, 0, 0);
+  }
+  // Chain & sprocket hint (left side)
+  addBox(bike, 0.018, 0.028, 0.56, mChrome, -0.145, 0.39, -0.4, -0.06, 0, 0, false);
+
+  // Engine block & radiator shroud
+  addBox(bike, 0.25, 0.31, 0.38, mEngine, 0, 0.45, -0.02);
+  addBox(bike, 0.29, 0.12, 0.22, mBlack, 0, 0.34, 0.03); // crankcase sump
+  addBox(bike, 0.22, 0.22, 0.12, mBlack, 0, 0.62, 0.25, 0.35, 0, 0); // radiator
+
+  // Signature KTM orange-red trellis frame tubes on both sides!
+  for (const sx of [-0.135, 0.135]) {
+    addBox(bike, 0.034, 0.036, 0.54, mFrameOrange, sx, 0.63, 0.08, -0.52, 0, 0);
+    addBox(bike, 0.032, 0.034, 0.42, mFrameOrange, sx, 0.49, 0.05, 0.72, 0, 0);
+    addBox(bike, 0.028, 0.032, 0.34, mFrameOrange, sx, 0.57, -0.11, -0.15, 0, 0);
+    addBox(bike, 0.026, 0.026, 0.26, mFrameOrange, sx, 0.44, -0.14, 0.95, 0, 0);
+  }
+  // Cross brace orange neck
+  addBox(bike, 0.18, 0.05, 0.08, mFrameOrange, 0, 0.86, 0.34, -0.4, 0, 0);
+
+  // Upside-down front forks (connecting steering head to front axle)
+  for (const sx of [-0.11, 0.11]) {
+    addBox(bike, 0.048, 0.46, 0.048, mForkBronze, sx, 0.74, 0.51, -0.42, 0, 0);
+    addBox(bike, 0.034, 0.38, 0.034, mChrome, sx, 0.45, 0.65, -0.42, 0, 0);
+  }
+  // Triple clamp
+  addBox(bike, 0.26, 0.038, 0.11, mBlack, 0, 0.94, 0.41, -0.4, 0, 0);
+
+  // Handlebars + risers + grips + handguards
+  addBox(bike, 0.06, 0.08, 0.05, mChrome, 0, 0.98, 0.39);
+  addBox(bike, 0.68, 0.032, 0.032, mBlack, 0, 1.03, 0.37);
+  for (const sx of [-0.31, 0.31]) {
+    addBox(bike, 0.13, 0.044, 0.044, mBlack, sx, 1.03, 0.35, 0, sx > 0 ? -0.18 : 0.18, 0);
+  }
+
+  // Aggressive matte charcoal/black front supermoto high fender (beak!)
+  addBox(bike, 0.16, 0.04, 0.42, mBodyDark, 0, 0.82, 0.74, -0.24, 0, 0);
+  addBox(bike, 0.13, 0.03, 0.22, mBodySlate, 0, 0.87, 0.96, -0.14, 0, 0);
+
+  // Angular headlight mask + bright LED headlight
+  addBox(bike, 0.22, 0.21, 0.12, mBodyDark, 0, 0.94, 0.5, -0.28, 0, 0);
+  addBox(bike, 0.13, 0.12, 0.04, mHeadlight, 0, 0.94, 0.57, -0.28, 0, 0, false);
+
+  // Fuel tank + sharp side shrouds (dark slate/charcoal with tiny orange graphic accent)
+  addBox(bike, 0.28, 0.22, 0.38, mBodyDark, 0, 0.84, 0.12, -0.12, 0, 0);
+  for (const sx of [-0.175, 0.175]) {
+    addBox(bike, 0.05, 0.24, 0.46, mBodySlate, sx, 0.81, 0.21, 0.18, sx > 0 ? -0.14 : 0.14, 0);
+    // Subtle orange slash decal on shroud
+    addBox(bike, 0.018, 0.045, 0.26, mFrameOrange, sx * 1.15, 0.85, 0.23, 0.26, sx > 0 ? -0.14 : 0.14, 0, false);
+  }
+
+  // Supermoto long flat bench seat
+  addBox(bike, 0.24, 0.085, 0.58, mBlack, 0, 0.84, -0.19, 0.08, 0, 0);
+
+  // Swept-up tail fairing + rear plate bracket + red taillight
+  addBox(bike, 0.27, 0.14, 0.44, mBodySlate, 0, 0.82, -0.58, 0.24, 0, 0);
+  addBox(bike, 0.18, 0.06, 0.26, mBodyDark, 0, 0.88, -0.78, 0.28, 0, 0);
+  addBox(bike, 0.12, 0.036, 0.04, mTailLight, 0, 0.87, -0.9, 0.28, 0, 0, false);
+  // Rear license plate holder angled down
+  addBox(bike, 0.13, 0.16, 0.025, mBlack, 0, 0.72, -0.94, 0.65, 0, 0);
+
+  // Metallic exhaust silencer (right side under tail)
+  const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.068, 0.48, 10), mEngine);
+  muffler.rotation.x = Math.PI / 2 + 0.28;
+  muffler.position.set(0.175, 0.66, -0.53);
+  muffler.castShadow = true;
+  bike.add(muffler);
+  const exhaustTip = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.08, 10), mChrome);
+  exhaustTip.rotation.x = Math.PI / 2 + 0.28;
+  exhaustTip.position.set(0.175, 0.73, -0.77);
+  bike.add(exhaustTip);
+
+  // Footpegs
+  for (const sx of [-0.19, 0.19]) {
+    addBox(bike, 0.09, 0.026, 0.036, mChrome, sx, 0.36, -0.09, 0, 0, 0, false);
+  }
+
+  // ===== RIDER (seated supermoto posture, matching screenshot outfit!) =====
+  const rider = new THREE.Group();
+  rider.name = "moto-rider";
+  rider.position.set(0, 0.87, -0.18);
+  bike.add(rider);
+
+  // Hips / seat base (dark grey-blue slim jeans)
+  addBox(rider, 0.32, 0.15, 0.26, mJeans, 0, 0.06, -0.02);
+
+  // Legs bent forward gripping tank + white-sole black sneakers on pegs (wrapped in hip pivots for slap foot-kick!)
+  const legPivots = [];
+  for (const sx of [-0.175, 0.175]) {
+    const legPivot = new THREE.Group();
+    legPivot.position.set(sx, 0.08, -0.02);
+    rider.add(legPivot);
+    // Thigh going forward-up along shroud
+    addBox(legPivot, 0.135, 0.135, 0.34, mJeans, 0, -0.03, 0.16, 0.28, sx > 0 ? -0.12 : 0.12, 0);
+    // Calf angling down to peg
+    addBox(legPivot, 0.115, 0.36, 0.12, mJeans, sx * 0.12, -0.3, 0.21, -0.26, 0, 0);
+    // Black sneaker + crisp white sole
+    addBox(legPivot, 0.12, 0.09, 0.21, mBlack, sx * 0.14, -0.5, 0.17);
+    addBox(legPivot, 0.126, 0.03, 0.218, mWhite, sx * 0.14, -0.548, 0.17);
+    legPivots.push(legPivot);
+  }
+  const legR = legPivots[0]; // -X right side
+  const legL = legPivots[1]; // +X left side
+
+  // Upper body pivot so rider shifts back nicely during wheelies!
+  const riderTorso = new THREE.Group();
+  riderTorso.position.set(0, 0.12, -0.04);
+  rider.add(riderTorso);
+
+  // Black hoodie torso + slight back hood hump + tiny white chest emblem
+  addBox(riderTorso, 0.36, 0.44, 0.23, mHoodie, 0, 0.22, 0.03, 0.24, 0, 0);
+  addBox(riderTorso, 0.24, 0.14, 0.14, mHoodie, 0, 0.39, -0.11, -0.35, 0, 0); // hood folded behind neck
+  addBox(riderTorso, 0.075, 0.032, 0.02, mWhite, 0.05, 0.29, 0.15, 0.24, 0, 0, false); // white hoodie emblem
+
+  // Outstretched arms holding the handlebars + black riding gloves
+  const armL = addBox(riderTorso, 0.115, 0.115, 0.44, mHoodie, 0.23, 0.31, 0.24, 0.44, 0.22, 0);
+  const armR = addBox(riderTorso, 0.115, 0.115, 0.44, mHoodie, -0.23, 0.31, 0.24, 0.44, -0.22, 0);
+  addBox(riderTorso, 0.095, 0.088, 0.1, mBlack, 0.28, 0.19, 0.46); // left glove
+  addBox(riderTorso, 0.095, 0.088, 0.1, mBlack, -0.28, 0.19, 0.46); // right glove
+
+  // Neck
+  addBox(riderTorso, 0.11, 0.08, 0.11, mSkin, 0, 0.48, 0.08);
+
+  // ===== MOTOCROSS / SUPERMOTO HELMET (black/red/white graphic + peak + bright orange goggles) =====
+  const riderHead = new THREE.Group();
+  riderHead.position.set(0, 0.62, 0.08);
+  riderTorso.add(riderHead);
+
+  // Main black shell
+  addBox(riderHead, 0.28, 0.26, 0.31, mHelmetBlack, 0, 0.02, -0.01);
+  // Red & white MX graphic side stripes & rear accent
+  for (const sx of [-0.145, 0.145]) {
+    addBox(riderHead, 0.018, 0.11, 0.22, mWhite, sx, 0.04, -0.02, 0.18, 0, 0, false);
+    addBox(riderHead, 0.022, 0.055, 0.19, mHelmetRed, sx * 1.01, -0.01, -0.01, 0.24, 0, 0, false);
+  }
+  addBox(riderHead, 0.22, 0.06, 0.04, mHelmetRed, 0, 0.12, -0.16, 0, 0, 0, false);
+  // Sharp protruding red chin bar (classic MX helmet profile!)
+  addBox(riderHead, 0.18, 0.1, 0.16, mHelmetRed, 0, -0.075, 0.18, -0.14, 0, 0);
+  addBox(riderHead, 0.14, 0.065, 0.05, mBlack, 0, -0.08, 0.255, -0.14, 0, 0, false); // chin vent
+  // Bright orange-red reflective motocross goggles + black strap
+  addBox(riderHead, 0.23, 0.105, 0.06, mGoggles, 0, 0.02, 0.155, 0, 0, 0, false);
+  addBox(riderHead, 0.295, 0.055, 0.26, mBlack, 0, 0.02, -0.03, 0, 0, 0, false); // goggle strap
+  // Aggressive angled top sun peak visor
+  addBox(riderHead, 0.22, 0.032, 0.22, mHelmetBlack, 0, 0.16, 0.18, -0.12, 0, 0);
+  addBox(riderHead, 0.18, 0.018, 0.08, mWhite, 0, 0.165, 0.14, -0.12, 0, 0, false);
+
+  return {
+    container,
+    wheeliePivot,
+    frontWheel,
+    rearWheel,
+    riderTorso,
+    riderHead,
+    armL,
+    armR,
+    legL,
+    legR,
+    dispose() {
+      disposeObjectTree(container);
+    },
+  };
+}
+
 export function buildCharacterAvatarRig(appearance, options = {}) {
   const {
     isLocalPlayer = false,
@@ -1033,6 +1362,11 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
   let smoothRightArmRy = 0;
   let smoothRightArmRz = 0;
 
+  let setsnaRig = null;
+  let motoWheelAngle = 0;
+  let smoothWheelieRx = 0;
+  let smoothMotoRoll = 0;
+
   function rebuildParts(cleanApp) {
     disposeObjectGeometries(torsoPivot);
     disposeObjectGeometries(headPivot);
@@ -1089,6 +1423,18 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
     });
     rLegMesh.position.set(-0.25 * s, -0.1 * s, 0);
     rightLeg.add(rLegMesh);
+
+    const useSetsna = cleanApp.specialSkin === "setsna_supermoto";
+    bodyPivot.visible = !useSetsna;
+    if (useSetsna) {
+      if (!setsnaRig) {
+        setsnaRig = buildSetsnaSupermotoRig();
+        root.add(setsnaRig.container);
+      }
+      setsnaRig.container.visible = true;
+    } else if (setsnaRig) {
+      setsnaRig.container.visible = false;
+    }
   }
 
   function setAppearance(nextAppearance) {
@@ -1105,6 +1451,9 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
   function setFirstPersonMode(isFp) {
     fpMode = Boolean(isFp);
     headPivot.visible = !fpMode;
+    if (setsnaRig) {
+      setsnaRig.riderHead.visible = !fpMode;
+    }
     const legZ = fpMode ? 0.05 * (s / 0.145) : 0;
     leftLeg.position.z = legZ;
     rightLeg.position.z = legZ;
@@ -1124,6 +1473,7 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
     anim = "idle",
     jumpY = 0,
     waveTimer = 0,
+    sprinting = false,
     isFirstPerson,
   } = {}) {
     const safeDt = Math.max(0.0005, Math.min(0.1, Number(dt) || 0.016));
@@ -1133,6 +1483,61 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
 
     // Characters face local +Z; fpCamera looks along -Z, so add PI!
     root.rotation.y = (Number(yaw) || 0) + Math.PI;
+
+    // Handle Supermoto Motorcycle Skin (spin wheels, lean, & pull sick WHEELIE when sprinting!)
+    if (currentAppearance.specialSkin === "setsna_supermoto" && setsnaRig) {
+      const motoBlend = 1 - Math.exp(-safeDt * 12);
+      const isTumbleMoto = anim === "tumble";
+      const isJumpMoto = !isTumbleMoto && (anim === "jump" || jumpY > 0.15);
+      const rawSpd = Math.max(0, Number(speed) || 0);
+      const doWheelie = !isTumbleMoto && (Boolean(sprinting) || (anim === "run" && rawSpd > 10.5)) && rawSpd > 1.0;
+
+      // Spin both wheels realistically with ground speed (front keeps spinning slightly while airborne in wheelie!)
+      motoWheelAngle += (rawSpd / 0.34) * safeDt;
+      setsnaRig.rearWheel.rotation.x = motoWheelAngle;
+      setsnaRig.frontWheel.rotation.x = motoWheelAngle * (doWheelie ? 0.62 : 1.0);
+
+      // Wheelie pitch around rear axle (negative rotation.x lifts +Z front wheel UP!)
+      const throttleWobble = doWheelie ? Math.sin(t * 9.5) * 0.028 : 0;
+      const goalWheelieRx = isTumbleMoto
+        ? -0.95
+        : doWheelie
+          ? -0.56 + throttleWobble
+          : isJumpMoto
+            ? -0.18
+            : rawSpd > 0.4
+              ? -0.025
+              : 0;
+      smoothWheelieRx += (goalWheelieRx - smoothWheelieRx) * motoBlend;
+      setsnaRig.wheeliePivot.rotation.x = smoothWheelieRx;
+
+      const goalRoll = isTumbleMoto ? Math.sin(t * 10.0) * 0.35 : 0;
+      smoothMotoRoll += (goalRoll - smoothMotoRoll) * motoBlend;
+      setsnaRig.container.rotation.z = smoothMotoRoll;
+
+      // Rider shifts back slightly when popping the wheelie or slapping (foot-kick)!
+      const isMotoKick = !isTumbleMoto && (waveTimer > 0 || anim === "wave");
+      const kickPulse = isMotoKick ? Math.min(1, Math.max(0, waveTimer / 0.24)) * (0.85 + 0.15 * Math.sin(t * 24)) : 0;
+      const kickBlend = 1 - Math.exp(-safeDt * 24);
+      const goalLegLRx = isMotoKick ? -1.05 * kickPulse : 0;
+      const goalLegLRz = isMotoKick ? 0.58 * kickPulse : 0;
+      const goalLegRRx = isMotoKick ? -0.92 * kickPulse : 0;
+      const goalLegRRz = isMotoKick ? -0.62 * kickPulse : 0;
+      setsnaRig.legL.rotation.x += (goalLegLRx - setsnaRig.legL.rotation.x) * kickBlend;
+      setsnaRig.legL.rotation.z += (goalLegLRz - setsnaRig.legL.rotation.z) * kickBlend;
+      setsnaRig.legR.rotation.x += (goalLegRRx - setsnaRig.legR.rotation.x) * kickBlend;
+      setsnaRig.legR.rotation.z += (goalLegRRz - setsnaRig.legR.rotation.z) * kickBlend;
+
+      const goalRiderTorsoRx = isMotoKick ? -0.22 : doWheelie ? -0.16 : isJumpMoto ? 0.08 : rawSpd > 0.4 ? 0.06 : 0;
+      setsnaRig.riderTorso.rotation.x += (goalRiderTorsoRx - setsnaRig.riderTorso.rotation.x) * motoBlend;
+      setsnaRig.riderHead.visible = !fpMode;
+      if (!fpMode) {
+        setsnaRig.riderHead.rotation.x = Math.max(-0.4, Math.min(0.4, -(Number(pitch) || 0) * 0.5 + (doWheelie ? 0.25 : 0)));
+      }
+      // Subtle idle engine vibration when parked
+      setsnaRig.container.position.y = rawSpd < 0.2 && !isJumpMoto ? Math.sin(t * 28) * 0.004 : 0;
+      return;
+    }
 
     if (!fpMode) {
       headPivot.rotation.x = Math.max(-0.55, Math.min(0.55, -(Number(pitch) || 0) * 0.65));
@@ -1278,6 +1683,10 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
     disposeObjectGeometries(rightArm);
     disposeObjectGeometries(leftLeg);
     disposeObjectGeometries(rightLeg);
+    if (setsnaRig) {
+      setsnaRig.dispose();
+      setsnaRig = null;
+    }
   }
 
   setAppearance(currentAppearance);

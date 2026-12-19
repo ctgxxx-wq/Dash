@@ -20,8 +20,13 @@ import {
   evaluateObstacleCollisions,
   evaluateSolidBlockCollisions,
   evaluateWordSwitchStep,
+  findGrabbableVine,
   getActiveClimbZone,
+  getCrushingSlabStateAt,
+  getDartTrapStateAt,
   getEnemyStateAt,
+  getFlameJetStateAt,
+  getIcicleTrapStateAt,
   getLaserTrapStateAt,
   getPendulumHammerPos,
   getPistonStateAt,
@@ -29,6 +34,7 @@ import {
   getSeesawAngle,
   getSpikeTrapStateAt,
   getSpinnerAngle,
+  getVineTipPositionAt,
   sampleCourseSurfaceAt,
   sampleCourseTrackProgress,
 } from "../../src/runner_course.ts";
@@ -224,7 +230,422 @@ function createPanelWordTexture(wordText, bgHex = "#2563eb", borderHex = "#fffff
   return tex;
 }
 
+function mulberry32Tex(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function scaleBoxUvs(geo, sx, sy, sz, tileW = 4, tileH = tileW) {
+  const uv = geo.attributes.uv;
+  if (!uv || uv.count < 24) return geo;
+  // BoxGeometry face order: +X, -X, +Y, -Y, +Z, -Z (4 verts each)
+  const faceScales = [
+    [sz / tileW, sy / tileH],
+    [sz / tileW, sy / tileH],
+    [sx / tileW, sz / tileH],
+    [sx / tileW, sz / tileH],
+    [sx / tileW, sy / tileH],
+    [sx / tileW, sy / tileH],
+  ];
+  for (let f = 0; f < 6; f++) {
+    const [su, sv] = faceScales[f];
+    for (let v = 0; v < 4; v++) {
+      const i = f * 4 + v;
+      uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+    }
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+function configureRepeatingTexture(canvas, isColor, maxAniso) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAniso || 4));
+  tex.userData.ownedByCourse = true;
+  return tex;
+}
+
+function createBiomeTexturePack(worldId, theme, maxAniso, matFactory) {
+  const biome =
+    worldId === "ice_cave"
+      ? "ice_cave"
+      : worldId === "lava_volcano"
+        ? "lava_volcano"
+        : worldId === "ruins"
+          ? "ruins"
+          : "jungle"; // Default & Level 1 use lush Crash Bandicoot tropical canyon textures!
+
+  const S = 256;
+  const rng = mulberry32Tex(
+    biome === "ice_cave" ? 3107 : biome === "lava_volcano" ? 4111 : biome === "ruins" ? 5119 : 2113,
+  );
+
+  const pal =
+    biome === "ice_cave"
+      ? {
+          wallBase: "#24476e",
+          wallDark: "#142942",
+          wallLight: "#5ea8dc",
+          mortar: "#0e1d30",
+          moss: "#d9f2ff",
+          mossDark: "#7dd3fc",
+          capBase: "#e5f6ff",
+          capShade: "#9bd6f5",
+          deckBase: theme.trackMain || "#4d78a6",
+          deckAlt: "#6394c4",
+          deckSeam: "#284a6e",
+          woodBase: "#5a7691",
+          woodDark: "#384e63",
+          woodLight: "#8ab0cf",
+          accentLine: "#7dd3fc",
+        }
+      : biome === "lava_volcano"
+        ? {
+            wallBase: "#3b2321",
+            wallDark: "#1f1110",
+            wallLight: "#61362f",
+            mortar: "#ff6a00",
+            moss: "#4f251f",
+            mossDark: "#241210",
+            capBase: "#4d2a24",
+            capShade: "#2a1512",
+            deckBase: theme.trackMain || "#4a302d",
+            deckAlt: "#613f3b",
+            deckSeam: "#231210",
+            woodBase: "#47322a",
+            woodDark: "#261813",
+            woodLight: "#6e4b3c",
+            accentLine: "#fb923c",
+          }
+        : biome === "ruins"
+          ? {
+              wallBase: "#a88b5a",
+              wallDark: "#755e39",
+              wallLight: "#d4ba85",
+              mortar: "#4f3e24",
+              moss: "#5c8c49",
+              mossDark: "#365c29",
+              capBase: "#d6be89",
+              capShade: "#9e814d",
+              deckBase: theme.trackMain || "#b89a64",
+              deckAlt: "#cbb07c",
+              deckSeam: "#6b5431",
+              woodBase: "#825c34",
+              woodDark: "#54381d",
+              woodLight: "#ad7e49",
+              accentLine: "#34d399",
+            }
+          : {
+              // Crash Bandicoot N. Sanity Island: rich earthy canyon strata, temple masonry & lush moss
+              wallBase: "#8a5a36",
+              wallDark: "#5b371e",
+              wallLight: "#b88250",
+              mortar: "#382112",
+              moss: "#4ca640",
+              mossDark: "#2c6b26",
+              capBase: "#57bd45",
+              capShade: "#35802d",
+              deckBase: worldId === "jungle" ? "#7e964b" : (theme.trackMain || "#6fb858"),
+              deckAlt: worldId === "jungle" ? "#9ab35d" : "#87cc6c",
+              deckSeam: "#3e5928",
+              woodBase: "#a36d39",
+              woodDark: "#69411e",
+              woodLight: "#cc9254",
+              accentLine: "#f4c44e",
+            };
+
+  // 1. Cliff / Temple Masonry Wall (Color + Bump)
+  const wCol = document.createElement("canvas");
+  wCol.width = S;
+  wCol.height = S;
+  const wc = wCol.getContext("2d");
+
+  const wBmp = document.createElement("canvas");
+  wBmp.width = S;
+  wBmp.height = S;
+  const wb = wBmp.getContext("2d");
+
+  wc.fillStyle = pal.mortar;
+  wc.fillRect(0, 0, S, S);
+  wb.fillStyle = "#202020";
+  wb.fillRect(0, 0, S, S);
+
+  const rows = 4;
+  const rowH = S / rows;
+  for (let r = 0; r < rows; r++) {
+    const cols = r % 2 === 0 ? 4 : 3;
+    const colW = S / cols;
+    const offset = r % 2 === 0 ? 0 : colW * 0.45;
+    for (let c = -1; c <= cols; c++) {
+      const bx = c * colW + offset;
+      const by = r * rowH;
+      const pad = biome === "lava_volcano" ? 4 : 3;
+      const bw = colW - pad * 2;
+      const bh = rowH - pad * 2;
+      const shadeRoll = rng();
+
+      // Base block gradient for strong chiseled relief
+      const g = wc.createLinearGradient(bx, by, bx, by + rowH);
+      if (shadeRoll < 0.3) {
+        g.addColorStop(0, pal.wallLight);
+        g.addColorStop(1, pal.wallBase);
+      } else if (shadeRoll < 0.72) {
+        g.addColorStop(0, pal.wallBase);
+        g.addColorStop(1, pal.wallDark);
+      } else {
+        g.addColorStop(0, pal.wallLight);
+        g.addColorStop(0.55, pal.wallBase);
+        g.addColorStop(1, pal.wallDark);
+      }
+      wc.fillStyle = g;
+      wc.fillRect(bx + pad, by + pad, bw, bh);
+
+      // Highlight bevel top edge + dark shadow bottom edge
+      wc.fillStyle = "rgba(255,255,255,0.12)";
+      wc.fillRect(bx + pad, by + pad, bw, 4);
+      wc.fillStyle = "rgba(0,0,0,0.22)";
+      wc.fillRect(bx + pad, by + pad + bh - 5, bw, 5);
+
+      // Bump height block
+      const bVal = Math.round(165 + shadeRoll * 60);
+      wb.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
+      wb.fillRect(bx + pad, by + pad, bw, bh);
+      wb.strokeStyle = "rgba(255,255,255,0.28)";
+      wb.lineWidth = 2;
+      wb.strokeRect(bx + pad + 1, by + pad + 1, bw - 2, bh - 2);
+
+      // Cracks / weathering grain
+      for (let d = 0; d < 18; d++) {
+        const px = bx + pad + rng() * bw;
+        const py = by + pad + rng() * bh;
+        const ps = 2 + rng() * 5;
+        wc.fillStyle = rng() > 0.5 ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.08)";
+        wc.fillRect(px, py, ps, ps * 0.7);
+        wb.fillStyle = rng() > 0.5 ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.12)";
+        wb.fillRect(px, py, ps, ps * 0.7);
+      }
+
+      // Subtle carved tribal / ancient rune frieze band on row 1 (classic Crash temple vibe!)
+      if (r === 1 && (biome === "jungle" || biome === "ruins")) {
+        wc.fillStyle = pal.accentLine;
+        wc.globalAlpha = 0.24;
+        wc.fillRect(bx + pad + 8, by + rowH * 0.42, bw - 16, 4);
+        wc.fillRect(bx + pad + bw * 0.42, by + pad + 10, bw * 0.16, bh - 20);
+        wc.globalAlpha = 1;
+      }
+      // Subtle icy fracture gleam on ice_cave
+      if (biome === "ice_cave") {
+        wc.strokeStyle = "rgba(235, 250, 255, 0.35)";
+        wc.lineWidth = 2;
+        wc.beginPath();
+        wc.moveTo(bx + pad + rng() * bw * 0.4, by + pad + 6);
+        wc.lineTo(bx + pad + bw * (0.5 + rng() * 0.4), by + pad + bh - 8);
+        wc.stroke();
+      }
+    }
+  }
+
+  // Mossy rock tufts / glowing magma cracks across seams
+  if (biome === "lava_volcano") {
+    for (let i = 0; i < 6; i++) {
+      wc.fillStyle = "rgba(255, 165, 40, 0.38)";
+      wc.fillRect(rng() * S, (i * rowH) - 2, 22 + rng() * 42, 4);
+    }
+  } else {
+    for (let i = 0; i < 16; i++) {
+      const mx = rng() * S;
+      const my = Math.floor(rng() * rows) * rowH;
+      const mw = 14 + rng() * 28;
+      const mh = 5 + rng() * 11;
+      wc.fillStyle = rng() > 0.4 ? pal.moss : pal.mossDark;
+      wc.fillRect(mx, my - 2, mw, mh);
+      wc.fillRect(mx + mw * 0.2, my + mh - 3, mw * 0.55, 4 + rng() * 6);
+    }
+  }
+
+  // 2. Lush Top Ledge / Coping Turf Texture
+  const cCol = document.createElement("canvas");
+  cCol.width = S;
+  cCol.height = S;
+  const cc = cCol.getContext("2d");
+  cc.fillStyle = pal.capBase;
+  cc.fillRect(0, 0, S, S);
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const w = 4 + rng() * 14;
+    const h = 4 + rng() * 12;
+    cc.fillStyle = rng() > 0.48 ? pal.capShade : "rgba(255,255,255,0.14)";
+    cc.fillRect(x, y, w, h);
+  }
+  // Subtle grassy/stone edge shadow frame
+  cc.strokeStyle = pal.capShade;
+  cc.lineWidth = 6;
+  cc.strokeRect(3, 3, S - 6, S - 6);
+
+  // 3. Running Deck / Stone Paver Path Texture (Color + Bump)
+  const dCol = document.createElement("canvas");
+  dCol.width = S;
+  dCol.height = S;
+  const dc = dCol.getContext("2d");
+  const dBmp = document.createElement("canvas");
+  dBmp.width = S;
+  dBmp.height = S;
+  const db = dBmp.getContext("2d");
+
+  dc.fillStyle = pal.deckSeam;
+  dc.fillRect(0, 0, S, S);
+  db.fillStyle = "#303030";
+  db.fillRect(0, 0, S, S);
+
+  const pRows = 4;
+  const pCols = 4;
+  const prH = S / pRows;
+  const prW = S / pCols;
+  for (let r = 0; r < pRows; r++) {
+    const shift = r % 2 === 0 ? 0 : prW * 0.5;
+    for (let c = -1; c <= pCols; c++) {
+      const px = c * prW + shift;
+      const py = r * prH;
+      const mix = rng();
+      dc.fillStyle = mix > 0.5 ? pal.deckBase : pal.deckAlt;
+      dc.fillRect(px + 2, py + 2, prW - 4, prH - 4);
+      dc.fillStyle = "rgba(255,255,255,0.1)";
+      dc.fillRect(px + 2, py + 2, prW - 4, 3);
+      dc.fillStyle = "rgba(0,0,0,0.12)";
+      dc.fillRect(px + 2, py + prH - 5, prW - 4, 3);
+
+      const bv = Math.round(180 + mix * 45);
+      db.fillStyle = `rgb(${bv},${bv},${bv})`;
+      db.fillRect(px + 2, py + 2, prW - 4, prH - 4);
+      for (let g = 0; g < 10; g++) {
+        const sx = px + 4 + rng() * (prW - 8);
+        const sy = py + 4 + rng() * (prH - 8);
+        dc.fillStyle = rng() > 0.5 ? "rgba(0,0,0,0.08)" : "rgba(255,255,255,0.08)";
+        dc.fillRect(sx, sy, 3 + rng() * 5, 3 + rng() * 4);
+      }
+    }
+  }
+
+  // 4. Wood / Bamboo Palisade Texture (Color + Bump)
+  const wdCol = document.createElement("canvas");
+  wdCol.width = S;
+  wdCol.height = S;
+  const wdc = wdCol.getContext("2d");
+  const wdBmp = document.createElement("canvas");
+  wdBmp.width = S;
+  wdBmp.height = S;
+  const wdb = wdBmp.getContext("2d");
+
+  const slats = 8;
+  const slatW = S / slats;
+  for (let s = 0; s < slats; s++) {
+    const sx = s * slatW;
+    const g = wdc.createLinearGradient(sx, 0, sx + slatW, 0);
+    g.addColorStop(0, pal.woodDark);
+    g.addColorStop(0.42, pal.woodLight);
+    g.addColorStop(0.85, pal.woodBase);
+    g.addColorStop(1, pal.woodDark);
+    wdc.fillStyle = g;
+    wdc.fillRect(sx + 1, 0, slatW - 2, S);
+
+    // Horizontal bamboo/timber node rings
+    const ringY = (s % 2 === 0 ? 78 : 134) + rng() * 24;
+    wdc.fillStyle = pal.woodDark;
+    wdc.fillRect(sx, ringY, slatW, 4);
+    wdc.fillRect(sx, (ringY + 128) % S, slatW, 4);
+
+    // Wood grain lines
+    for (let k = 0; k < 10; k++) {
+      wdc.fillStyle = rng() > 0.5 ? "rgba(0,0,0,0.1)" : "rgba(255,255,255,0.07)";
+      wdc.fillRect(sx + 3 + rng() * (slatW - 6), 0, 2, S);
+    }
+
+    const bg = wdb.createLinearGradient(sx, 0, sx + slatW, 0);
+    bg.addColorStop(0, "#303030");
+    bg.addColorStop(0.5, "#e0e0e0");
+    bg.addColorStop(1, "#303030");
+    wdb.fillStyle = bg;
+    wdb.fillRect(sx, 0, slatW, S);
+  }
+  // Rope lashings across posts
+  for (const ry of [56, 200]) {
+    wdc.fillStyle = "#c9a66b";
+    wdc.fillRect(0, ry, S, 12);
+    wdc.fillStyle = "#7a5b2b";
+    for (let rx = 0; rx < S; rx += 16) {
+      wdc.fillRect(rx, ry, 4, 12);
+    }
+    wdb.fillStyle = "#ffffff";
+    wdb.fillRect(0, ry, S, 12);
+  }
+
+  const wallMap = configureRepeatingTexture(wCol, true, maxAniso);
+  const wallBump = configureRepeatingTexture(wBmp, false, maxAniso);
+  const capMap = configureRepeatingTexture(cCol, true, maxAniso);
+  const deckMap = configureRepeatingTexture(dCol, true, maxAniso);
+  const deckBump = configureRepeatingTexture(dBmp, false, maxAniso);
+  const woodMap = configureRepeatingTexture(wdCol, true, maxAniso);
+  const woodBump = configureRepeatingTexture(wdBmp, false, maxAniso);
+
+  const wallMat = matFactory({
+    map: wallMap,
+    bumpMap: wallBump,
+    bumpScale: 0.22,
+    roughness: biome === "ice_cave" ? 0.38 : 0.88,
+    metalness: biome === "ice_cave" ? 0.14 : 0.04,
+  });
+  const curbMat = matFactory({
+    map: wallMap,
+    bumpMap: wallBump,
+    bumpScale: 0.14,
+    color: biome === "ice_cave" ? "#e0f2fe" : biome === "lava_volcano" ? "#c29285" : "#e6d8c3",
+    roughness: biome === "ice_cave" ? 0.32 : 0.78,
+    metalness: 0.06,
+  });
+  const capMat = matFactory({
+    map: capMap,
+    roughness: biome === "ice_cave" ? 0.28 : 0.86,
+    metalness: biome === "ice_cave" ? 0.16 : 0.02,
+  });
+  const deckMat = matFactory({
+    map: deckMap,
+    bumpMap: deckBump,
+    bumpScale: 0.09,
+    roughness: biome === "ice_cave" ? 0.22 : 0.78,
+    metalness: biome === "ice_cave" ? 0.12 : 0.03,
+  });
+  const woodMat = matFactory({
+    map: woodMap,
+    bumpMap: woodBump,
+    bumpScale: 0.18,
+    roughness: 0.82,
+    metalness: 0.04,
+  });
+
+  return {
+    biome,
+    pal,
+    wallMat,
+    curbMat,
+    capMat,
+    deckMat,
+    woodMat,
+    textures: [wallMap, wallBump, capMap, deckMap, deckBump, woodMap, woodBump],
+  };
+}
+
 function disposeGroupResources(group) {
+  const disposedTex = new Set();
   group.traverse((obj) => {
     if (obj.geometry) {
       obj.geometry.dispose();
@@ -233,7 +654,13 @@ function disposeGroupResources(group) {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (m.userData?.ownedByCourse) {
-          if (m.map && m.map.userData?.ownedByCourse) m.map.dispose();
+          for (const key of ["map", "bumpMap", "roughnessMap", "normalMap"]) {
+            const tex = m[key];
+            if (tex && tex.userData?.ownedByCourse && !disposedTex.has(tex)) {
+              disposedTex.add(tex);
+              tex.dispose();
+            }
+          }
           m.dispose();
         }
       }
@@ -467,6 +894,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   let pistonObjects = [];
   let spikeTrapObjects = [];
   let laserTrapObjects = [];
+  let dartTrapObjects = [];
+  let icicleTrapObjects = [];
+  let flameJetObjects = [];
+  let crushingSlabObjects = [];
   let bumperObjects = [];
   let enemyNodes = [];
   let defeatedEnemyIds = new Set();
@@ -482,6 +913,13 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   let finishCrownMesh = null;
   let finishArchSignMat = null;
   let scenicPropBalloons = [];
+  let scenicVines = [];
+  let vineNodes = [];
+  let sigPulseObjects = [];
+  let jungleFireflies = null;
+  let jungleFireflyData = [];
+  const _ffDir = new THREE.Vector3();
+  const _ffDummy = new THREE.Object3D();
 
   // Runtime Game State
   let gameState = "title"; // "title" | "lobby_wait" | "countdown" | "playing" | "question" | "math" | "paused" | "spectating" | "gameover"
@@ -506,6 +944,20 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   let tntFocusCrateId = null;
   let tntBlastFlight = { active: false, timer: 0, crateId: null };
   let spectatorTargetId = null;
+
+  // Debug Mode Runtime State
+  let debugInvulnerable = false;
+  let debugSpeedMultiplier = 1.0;
+  let debugFreeFly = false;
+  let debugShowHitboxes = false;
+  let debugFps = 60;
+  let lastWorldOptions = null;
+  const freeFlyCam = { x: 0, y: 8, z: 12, yaw: 0, pitch: -0.25 };
+  const debugHitboxGroup = new THREE.Group();
+  scene.add(debugHitboxGroup);
+  debugHitboxGroup.visible = false;
+  let debugPlayerHitbox = null;
+  let debugDynamicHitboxes = [];
 
   // Checkpoint / Respawn state
   let checkpointPos = { x: 0, y: 0, z: 0, yaw: 0 };
@@ -544,6 +996,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     waveTimer: 0,
     squashY: 1,
     squashXZ: 1,
+    vineId: null,
+    vineCooldown: 0,
+    lastVineId: null,
+    lastVineCooldown: 0,
   };
 
   let hitstopTimer = 0;
@@ -580,14 +1036,14 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     return mat;
   }
 
-  function buildPlatformNode(p, theme) {
+  function buildPlatformNode(p, theme, texPack) {
     const unit = 0.5;
     const vxHalfW = Math.max(2, Math.round((p.width * 0.5) / unit));
     const vxHalfL = Math.max(2, Math.round((p.length * 0.5) / unit));
     const vxH = Math.max(2, Math.round(p.thickness / unit));
 
     if (p.kind === "ramp") {
-      // Smooth sloped prism + left/right trim rails for crisp physical footing matching sampleCourseSurfaceAt
+      // Smooth sloped prism + textured left/right masonry curb walls matching sampleCourseSurfaceAt
       const grp = new THREE.Group();
       const yStart = p.yStart ?? p.y;
       const yEnd = p.yEnd ?? p.y;
@@ -596,8 +1052,12 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       const slopeLen = Math.hypot(p.length, rise);
       const slopeAngle = Math.atan2(rise, p.length);
 
-      const deckGeo = new THREE.BoxGeometry(Math.max(1.2, p.width - 0.96), p.thickness, Math.max(0.8, slopeLen - 0.04));
-      const deckMat = createOwnedMaterial({ color: theme.trackMain, roughness: 0.72, metalness: 0.05 });
+      const deckW = Math.max(1.2, p.width - 0.96);
+      const deckL = Math.max(0.8, slopeLen - 0.04);
+      const deckGeo = scaleBoxUvs(new THREE.BoxGeometry(deckW, p.thickness, deckL), deckW, p.thickness, deckL, 4.2);
+      const deckMat = texPack
+        ? texPack.deckMat
+        : createOwnedMaterial({ color: theme.trackMain, roughness: 0.72, metalness: 0.05 });
       const deck = new THREE.Mesh(deckGeo, deckMat);
       deck.position.set(0, (yStart + yEnd) * 0.5 - p.thickness * 0.5, 0);
       deck.rotation.x = slopeAngle;
@@ -605,11 +1065,14 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       deck.receiveShadow = !isSoftwareGl;
       grp.add(deck);
 
-      const curbGeo = new THREE.BoxGeometry(0.46, p.thickness + 0.24, Math.max(0.8, slopeLen - 0.08));
-      const curbMat = createOwnedMaterial({ color: theme.trackTrim, roughness: 0.6, metalness: 0.08 });
+      const curbL = Math.max(0.8, slopeLen - 0.08);
+      const curbGeo = scaleBoxUvs(new THREE.BoxGeometry(0.54, p.thickness + 0.34, curbL), 0.54, p.thickness + 0.34, curbL, 3.6);
+      const curbMat = texPack
+        ? texPack.curbMat
+        : createOwnedMaterial({ color: theme.trackTrim, roughness: 0.6, metalness: 0.08 });
       for (const side of [-1, 1]) {
         const curb = new THREE.Mesh(curbGeo, curbMat);
-        curb.position.set(side * (p.width * 0.5 - 0.23), (yStart + yEnd) * 0.5 - p.thickness * 0.5 + 0.1, 0);
+        curb.position.set(side * (p.width * 0.5 - 0.23), (yStart + yEnd) * 0.5 - p.thickness * 0.5 + 0.14, 0);
         curb.rotation.x = slopeAngle;
         curb.castShadow = !isSoftwareGl;
         curb.receiveShadow = !isSoftwareGl;
@@ -828,22 +1291,29 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       grp.position.set(p.x, p.y - 0.004, p.z);
       grp.rotation.y = p.yaw || 0;
 
-      const beamMat = createOwnedMaterial({
-        color: p.colorOverride || "#d99b4e",
-        roughness: 0.62,
-        metalness: 0.12,
-      });
-      const deck = new THREE.Mesh(
-        new THREE.BoxGeometry(p.width, p.thickness * 0.72, Math.max(0.8, p.length - 0.06)),
-        beamMat,
-      );
+      const isJungleBeam = currentCourse?.worldId === "jungle";
+      const beamLen = Math.max(0.8, p.length - 0.06);
+      const beamH = p.thickness * 0.72;
+      const beamGeo = scaleBoxUvs(new THREE.BoxGeometry(p.width, beamH, beamLen), p.width, beamH, beamLen, 3.0);
+      const beamMat = texPack
+        ? texPack.woodMat
+        : createOwnedMaterial({
+            color: p.colorOverride || (isJungleBeam ? "#8c5b32" : "#d99b4e"),
+            roughness: isJungleBeam ? 0.84 : 0.62,
+            metalness: isJungleBeam ? 0.04 : 0.12,
+          });
+      const deck = new THREE.Mesh(beamGeo, beamMat);
       deck.position.set(0, -p.thickness * 0.36, 0);
       deck.castShadow = !isSoftwareGl;
       deck.receiveShadow = !isSoftwareGl;
       grp.add(deck);
 
-      // Steel underside girder + glowing amber edge stripes for crisp depth perception
-      const steelMat = createOwnedMaterial({ color: "#1e293b", roughness: 0.45, metalness: 0.48 });
+      // Steel/mossy underside girder + glowing amber edge stripes for crisp depth perception
+      const steelMat = createOwnedMaterial({
+        color: isJungleBeam ? "#3a5a38" : "#1e293b",
+        roughness: isJungleBeam ? 0.8 : 0.45,
+        metalness: isJungleBeam ? 0.06 : 0.48,
+      });
       const girder = new THREE.Mesh(
         new THREE.BoxGeometry(Math.max(0.55, p.width * 0.52), p.thickness * 0.48, Math.max(0.8, p.length - 0.16)),
         steelMat,
@@ -852,9 +1322,9 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       grp.add(girder);
 
       const stripeMat = createOwnedMaterial({
-        color: theme.accentColor,
-        emissive: new THREE.Color(theme.accentColor),
-        emissiveIntensity: 0.3,
+        color: isJungleBeam ? "#86efac" : theme.accentColor,
+        emissive: new THREE.Color(isJungleBeam ? "#22c55e" : theme.accentColor),
+        emissiveIntensity: 0.32,
         roughness: 0.4,
       });
       for (const side of [-1, 1]) {
@@ -940,12 +1410,61 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         : -0.006;
     mesh.position.set(p.x, p.y + yTieBreak, p.z);
     mesh.rotation.y = p.yaw || 0;
+
+    // Subtle textured stone/earth trail fascia wrapped over static/normal running decks
+    if (texPack && (p.kind === "static" || p.kind === "normal")) {
+      const grp = new THREE.Group();
+      grp.position.copy(mesh.position);
+      grp.rotation.y = mesh.rotation.y;
+      mesh.position.set(0, 0, 0);
+      mesh.rotation.y = 0;
+      grp.add(mesh);
+
+      const overlayW = Math.max(0.8, p.width - 1.0);
+      const overlayL = Math.max(0.8, p.length - 0.4);
+      const topGeo = scaleBoxUvs(new THREE.BoxGeometry(overlayW, 0.03, overlayL), overlayW, 0.03, overlayL, 4.4);
+      const topMat = createOwnedMaterial({
+        map: texPack.deckMat.map,
+        bumpMap: texPack.deckMat.bumpMap,
+        bumpScale: 0.08,
+        color: p.colorOverride ? new THREE.Color(p.colorOverride) : new THREE.Color("#e8f0dc"),
+        roughness: 0.82,
+        metalness: 0.03,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const topPlate = new THREE.Mesh(topGeo, topMat);
+      topPlate.position.set(0, 0.008, 0);
+      topPlate.receiveShadow = !isSoftwareGl;
+      grp.add(topPlate);
+
+      // Textured side stone fascia plates along the outer thickness edges of every static platform
+      const sideH = Math.max(1.0, p.thickness || 1.5);
+      const sideGeo = scaleBoxUvs(new THREE.BoxGeometry(0.14, sideH, Math.max(0.8, p.length - 0.08)), 0.14, sideH, p.length, 3.6);
+      for (const side of [-1, 1]) {
+        const fascia = new THREE.Mesh(sideGeo, texPack.curbMat);
+        fascia.position.set(side * (p.width * 0.5 + 0.02), -sideH * 0.5, 0);
+        fascia.receiveShadow = !isSoftwareGl;
+        grp.add(fascia);
+      }
+      return grp;
+    }
     return mesh;
   }
 
-  function buildEnemyNode(enemy, theme) {
+  function buildEnemyNode(enemy, theme, worldId) {
     const grp = new THREE.Group();
     grp.position.set(enemy.x, enemy.y, enemy.z);
+
+    const biome =
+      worldId === "ice_cave"
+        ? "ice_cave"
+        : worldId === "lava_volcano"
+          ? "lava_volcano"
+          : worldId === "ruins"
+            ? "ruins"
+            : "jungle"; // Default & Level 1 use tropical Crash-style jungle animals!
 
     const bodyPivot = new THREE.Group();
     const seed =
@@ -958,57 +1477,205 @@ export function createRunnerEngine(canvas, callbacks = {}) {
             : 719;
     const vox = new Vox(seed);
 
-    if (enemy.kind === "charger_beetle") {
-      // Armored spiky beetle shell + glowing visor + front horn
-      vox.roundedBox(-3, 1, -3, 3, 4, 3, 1.0, "#7b1fa2");
-      vox.box(-2, 4, -2, 2, 5, 2, "#ff5a1f", 0.35);
-      vox.box(-2, 2, -4, 2, 3, -3, "charcoal");
-      vox.put(-1, 2, -4, "#ffeb3b", 0.9);
-      vox.put(1, 2, -4, "#ffeb3b", 0.9);
-      vox.box(0, 3, -5, 0, 5, -4, "gold", 0.4);
-      vox.box(-3, 0, -2, -2, 1, -1, "charcoal");
-      vox.box(2, 0, -2, 3, 1, -1, "charcoal");
-      vox.box(-3, 0, 1, -2, 1, 2, "charcoal");
-      vox.box(2, 0, 1, 3, 1, 2, "charcoal");
-    } else if (enemy.kind === "hopper_slime") {
-      // Neon-green bouncy frog-slime with glowing lime core & big eyes
-      vox.roundedBox(-3, 0, -3, 3, 4, 3, 1.0, "#16a34a");
-      vox.box(-2, 1, -2, 2, 3, 2, "#4ade80", 0.35);
-      vox.box(-2, 4, -3, -1, 5, -2, "white");
-      vox.box(1, 4, -3, 2, 5, -2, "white");
-      vox.put(-2, 4, -3, "charcoal");
-      vox.put(2, 4, -3, "charcoal");
-      vox.box(-1, 1, -3, 1, 2, -3, "#fb7185");
-    } else if (enemy.kind === "roller_golem") {
-      // Spiked dark-slate & lava-orange rolling boulder golem
-      vox.roundedBox(-3, 1, -3, 3, 7, 3, 1.5, "#334155");
-      vox.box(-3, 3, -3, 3, 5, 3, "#f97316", 0.55);
-      vox.box(0, 7, 0, 0, 8, 0, "gold", 0.5);
-      vox.box(0, 0, 0, 0, 1, 0, "gold", 0.5);
-      vox.box(-4, 3, 0, -3, 4, 0, "gold", 0.5);
-      vox.box(3, 3, 0, 4, 4, 0, "gold", 0.5);
-      vox.put(-1, 5, -3, "#fef08a", 0.95);
-      vox.put(1, 5, -3, "#fef08a", 0.95);
+    if (biome === "jungle") {
+      if (enemy.kind === "charger_beetle") {
+        // Dschungel-Wildschwein (Jungle Warthog): rugged fur, curved tusks, bristled mohawk
+        vox.box(-3, 0, -2, -2, 1, -1, "#3b2314");
+        vox.box(2, 0, -2, 3, 1, -1, "#3b2314");
+        vox.box(-3, 0, 1, -2, 1, 2, "#3b2314");
+        vox.box(2, 0, 1, 3, 1, 2, "#3b2314");
+        vox.roundedBox(-3, 1, -3, 3, 4, 3, 1.0, "#6d4128");
+        vox.box(-1, 4, -2, 1, 5, 2, "#3b2314"); // mohawk bristles
+        vox.box(-2, 1, -4, 2, 3, -3, "#8d5b3c"); // snout
+        vox.put(-1, 2, -4, "#2d1a0f");
+        vox.put(1, 2, -4, "#2d1a0f");
+        vox.box(-3, 2, -5, -2, 3, -4, "#fff7dc"); // left ivory tusk
+        vox.box(2, 2, -5, 3, 3, -4, "#fff7dc"); // right ivory tusk
+        vox.put(-2, 3, -3, "#facc15", 0.9);
+        vox.put(2, 3, -3, "#facc15", 0.9);
+        vox.put(-3, 4, 0, "#6d4128");
+        vox.put(3, 4, 0, "#6d4128");
+      } else if (enemy.kind === "hopper_slime") {
+        // Giftpfeilfrosch (Tropical Poison-Dart Frog): bright green/gold, bulging eyes, orange toes
+        vox.box(-3, 0, -2, -2, 0, 0, "#f97316");
+        vox.box(2, 0, -2, 3, 0, 0, "#f97316");
+        vox.box(-3, 0, 1, -2, 1, 3, "#f97316");
+        vox.box(2, 0, 1, 3, 1, 3, "#f97316");
+        vox.roundedBox(-3, 1, -3, 3, 3, 3, 1.0, "#16a34a");
+        vox.box(-1, 3, -2, 1, 4, 2, "#facc15", 0.3); // golden dart stripe
+        vox.box(-2, 4, -3, -1, 5, -2, "#ffffff"); // big frog eye L
+        vox.box(1, 4, -3, 2, 5, -2, "#ffffff"); // big frog eye R
+        vox.put(-2, 4, -3, "#141414");
+        vox.put(2, 4, -3, "#141414");
+        vox.box(-2, 1, -3, 2, 2, -3, "#fef08a"); // cream throat sac
+      } else if (enemy.kind === "roller_golem") {
+        // Kugel-Gürteltier / Tiki-Rollkugel (Rolling Armadillo / Tiki Ball)
+        vox.roundedBox(-3, 1, -3, 3, 7, 3, 1.5, "#9a5b32");
+        vox.box(-3, 3, -3, 3, 5, 3, "#d99b52");
+        vox.box(-3, 4, -3, 3, 4, 3, "#4d7c0f"); // leafy moss band
+        vox.put(-1, 5, -3, "#fef08a", 0.95);
+        vox.put(1, 5, -3, "#fef08a", 0.95);
+        vox.box(-1, 2, -3, 1, 2, -3, "#ef4444");
+        vox.box(-4, 3, 0, -3, 4, 0, "#d97706");
+        vox.box(3, 3, 0, 4, 4, 0, "#d97706");
+        vox.box(0, 7, 0, 0, 8, 0, "#22c55e");
+      } else {
+        // Dschungel-Äffchen (Jungle Monkey): warm brown fur, cream face, round ears, curling tail, leaf tuft
+        vox.box(-2, 0, -1, -1, 1, 0, "#5c3419");
+        vox.box(1, 0, -1, 2, 1, 0, "#5c3419");
+        vox.box(-2, 1, -2, 2, 3, 2, "#854d27");
+        vox.box(-1, 1, -2, 1, 2, -2, "#f5deb3"); // cream belly
+        vox.box(-2, 3, -2, 2, 6, 2, "#854d27"); // head
+        vox.box(-3, 4, -1, -3, 5, 0, "#f5deb3"); // left round ear
+        vox.box(3, 4, -1, 3, 5, 0, "#f5deb3"); // right round ear
+        vox.box(-1, 3, -3, 1, 5, -2, "#f5deb3"); // face mask
+        vox.put(-1, 5, -3, "#1a1a1a");
+        vox.put(1, 5, -3, "#1a1a1a");
+        vox.box(-1, 3, -3, 1, 3, -3, "#7c2d12"); // cheeky grin
+        vox.box(0, 2, 2, 0, 5, 3, "#5c3419"); // curling tail
+        vox.put(0, 5, 4, "#5c3419");
+        vox.box(0, 6, -1, 1, 7, 0, "#4ade80"); // tropical leaf sprout
+      }
+    } else if (biome === "ice_cave") {
+      if (enemy.kind === "charger_beetle") {
+        // Eis-Walross / Gletscher-Hauer (Frost Walrus)
+        vox.roundedBox(-3, 1, -3, 3, 4, 3, 1.0, "#3b82f6");
+        vox.box(-2, 4, -2, 2, 5, 2, "#e0f2fe");
+        vox.box(-2, 2, -4, 2, 3, -3, "#93c5fd");
+        vox.box(-2, 0, -4, -1, 2, -4, "#ffffff"); // long ice tusk L
+        vox.box(1, 0, -4, 2, 2, -4, "#ffffff"); // long ice tusk R
+        vox.put(-1, 3, -3, "#0f172a");
+        vox.put(1, 3, -3, "#0f172a");
+        vox.box(0, 5, -1, 0, 6, 1, "#7dd3fc", 0.55);
+      } else if (enemy.kind === "hopper_slime") {
+        // Cryo-Schleim (Ice Cube Slime)
+        vox.roundedBox(-3, 0, -3, 3, 4, 3, 1.0, "#38bdf8");
+        vox.box(-2, 1, -2, 2, 3, 2, "#bae6fd", 0.45);
+        vox.put(-2, 4, -1, "#e0f2fe", 0.7);
+        vox.put(2, 4, -1, "#e0f2fe", 0.7);
+        vox.put(-1, 2, -3, "#0c4a6e");
+        vox.put(1, 2, -3, "#0c4a6e");
+      } else if (enemy.kind === "roller_golem") {
+        // Schneeball-Golem (Rolling Snowball Yeti)
+        vox.roundedBox(-3, 1, -3, 3, 7, 3, 1.5, "#e0f2fe");
+        vox.box(-3, 3, -3, 3, 5, 3, "#7dd3fc", 0.4);
+        vox.put(-1, 5, -3, "#0ea5e9", 0.95);
+        vox.put(1, 5, -3, "#0ea5e9", 0.95);
+        vox.box(-4, 3, 0, -3, 4, 0, "#38bdf8", 0.5);
+        vox.box(3, 3, 0, 4, 4, 0, "#38bdf8", 0.5);
+        vox.box(0, 7, 0, 0, 8, 0, "#bae6fd", 0.6);
+      } else {
+        // Eis-Yeti / Pinguin-Wicht (Frost Yeti)
+        vox.box(-2, 0, -2, -1, 1, 0, "#1e3a8a");
+        vox.box(1, 0, -2, 2, 1, 0, "#1e3a8a");
+        vox.box(-2, 1, -2, 2, 5, 2, "#f1f5f9");
+        vox.box(-1, 2, -2, 1, 4, -2, "#93c5fd");
+        vox.box(-2, 4, -3, 2, 5, -2, "#1e293b");
+        vox.put(-1, 4, -3, "#38bdf8", 0.95);
+        vox.put(1, 4, -3, "#38bdf8", 0.95);
+        vox.box(-3, 5, 0, -2, 7, 0, "#7dd3fc", 0.4); // ice horns
+        vox.box(2, 5, 0, 3, 7, 0, "#7dd3fc", 0.4);
+      }
+    } else if (biome === "lava_volcano") {
+      if (enemy.kind === "charger_beetle") {
+        // Vulkan-Nashorn (Lava Rhino)
+        vox.roundedBox(-3, 1, -3, 3, 4, 3, 1.0, "#291817");
+        vox.box(-2, 4, -2, 2, 5, 2, "#f97316", 0.6);
+        vox.box(0, 3, -5, 0, 6, -4, "#facc15", 0.75); // glowing horn
+        vox.put(-2, 2, -3, "#ff3d00", 0.95);
+        vox.put(2, 2, -3, "#ff3d00", 0.95);
+        vox.box(-3, 0, -2, -2, 1, -1, "#1c0e0d");
+        vox.box(2, 0, -2, 3, 1, -1, "#1c0e0d");
+        vox.box(-3, 0, 1, -2, 1, 2, "#1c0e0d");
+        vox.box(2, 0, 1, 3, 1, 2, "#1c0e0d");
+      } else if (enemy.kind === "hopper_slime") {
+        // Glutschleim (Magma Blob)
+        vox.roundedBox(-3, 0, -3, 3, 4, 3, 1.0, "#dc2626");
+        vox.box(-2, 1, -2, 2, 3, 2, "#fb923c", 0.75);
+        vox.put(-1, 3, -3, "#fef08a", 0.95);
+        vox.put(1, 3, -3, "#fef08a", 0.95);
+        vox.box(-1, 4, -1, 1, 5, 1, "#facc15", 0.8);
+      } else if (enemy.kind === "roller_golem") {
+        // Obsidian-Vulkankugel (Obsidian Magma Roller)
+        vox.roundedBox(-3, 1, -3, 3, 7, 3, 1.5, "#1f1414");
+        vox.box(-3, 3, -3, 3, 5, 3, "#ff6a00", 0.75);
+        vox.put(-1, 5, -3, "#fde047", 0.95);
+        vox.put(1, 5, -3, "#fde047", 0.95);
+        vox.box(0, 7, 0, 0, 8, 0, "#fb923c", 0.8);
+        vox.box(-4, 3, 0, -3, 4, 0, "#fb923c", 0.8);
+        vox.box(3, 3, 0, 4, 4, 0, "#fb923c", 0.8);
+      } else {
+        // Magma-Imp (Fire Demon)
+        vox.box(-2, 0, -1, -1, 1, 0, "#1c0e0d");
+        vox.box(1, 0, -1, 2, 1, 0, "#1c0e0d");
+        vox.box(-2, 1, -2, 2, 5, 2, "#7f1d1d");
+        vox.box(-1, 2, -2, 1, 3, -2, "#f97316", 0.8);
+        vox.box(-2, 3, -3, 2, 4, -2, "#1c0e0d");
+        vox.put(-1, 4, -3, "#fde047", 0.95);
+        vox.put(1, 4, -3, "#fde047", 0.95);
+        vox.box(-2, 5, 0, -1, 7, 0, "#fb923c", 0.6); // demon horn L
+        vox.box(1, 5, 0, 2, 7, 0, "#fb923c", 0.6); // demon horn R
+      }
     } else {
-      // Patrol Bot: Crash-style blocky chomper robot with bouncy top spikes
-      vox.box(-2, 0, -2, -1, 1, 0, "charcoal");
-      vox.box(1, 0, -2, 2, 1, 0, "charcoal");
-      vox.box(-2, 1, -2, 2, 5, 2, theme.hazardColor);
-      vox.box(-2, 3, -3, 2, 4, -2, "charcoal");
-      vox.put(-1, 3, -3, "#ffe066", 0.95);
-      vox.put(1, 3, -3, "#ffe066", 0.95);
-      vox.box(-1, 5, -1, 1, 6, 1, "amber", 0.4);
-      vox.put(0, 7, 0, "gold", 0.5);
+      // Ruins: ancient golden temple guardians
+      if (enemy.kind === "charger_beetle") {
+        // Königs-Skarabäus (Golden Scarab)
+        vox.roundedBox(-3, 1, -3, 3, 4, 3, 1.0, "#0f766e");
+        vox.box(-2, 4, -2, 2, 5, 2, "#facc15", 0.55);
+        vox.box(-2, 2, -5, -1, 3, -3, "#d97706"); // mandibles
+        vox.box(1, 2, -5, 2, 3, -3, "#d97706");
+        vox.put(-1, 3, -3, "#34d399", 0.95);
+        vox.put(1, 3, -3, "#34d399", 0.95);
+      } else if (enemy.kind === "hopper_slime") {
+        // Mumien-Hüpfer (Temple Mummy Hopper)
+        vox.roundedBox(-3, 0, -3, 3, 4, 3, 1.0, "#e7d8b1");
+        vox.box(-3, 1, -3, 3, 1, 3, "#a89060");
+        vox.box(-3, 3, -3, 3, 3, 3, "#a89060");
+        vox.put(-1, 2, -3, "#10b981", 0.95);
+        vox.put(1, 2, -3, "#10b981", 0.95);
+        vox.box(-2, 4, -2, 2, 4, 2, "#d97706");
+      } else if (enemy.kind === "roller_golem") {
+        // Sandstein-Relikt-Roller (Sandstone Relic Boulder)
+        vox.roundedBox(-3, 1, -3, 3, 7, 3, 1.5, "#b5965c");
+        vox.box(-3, 3, -3, 3, 5, 3, "#10b981", 0.55);
+        vox.put(-1, 5, -3, "#fef08a", 0.95);
+        vox.put(1, 5, -3, "#fef08a", 0.95);
+        vox.box(0, 7, 0, 0, 8, 0, "gold", 0.6);
+        vox.box(-4, 3, 0, -3, 4, 0, "gold", 0.6);
+        vox.box(3, 3, 0, 4, 4, 0, "gold", 0.6);
+      } else {
+        // Anubis-Wächter (Temple Jackal Guardian)
+        vox.box(-2, 0, -1, -1, 1, 0, "#5c4a2e");
+        vox.box(1, 0, -1, 2, 1, 0, "#5c4a2e");
+        vox.box(-2, 1, -2, 2, 5, 2, "#3f3220");
+        vox.box(-2, 4, -2, 2, 4, 2, "#facc15", 0.45); // golden collar
+        vox.box(-2, 5, -2, 2, 6, 2, "#3f3220");
+        vox.box(-2, 6, -1, -1, 8, 0, "#d97706"); // tall jackal ear L
+        vox.box(1, 6, -1, 2, 8, 0, "#d97706"); // tall jackal ear R
+        vox.put(-1, 5, -3, "#34d399", 0.95);
+        vox.put(1, 5, -3, "#34d399", 0.95);
+      }
     }
 
+    if (enemy.isBoss) {
+      // Golden crown atop the boss guardian so end-of-level bosses stand out immediately
+      vox.box(-2, 6, -2, 2, 7, 2, "gold", 0.55);
+      vox.put(-2, 8, -2, "gold", 0.75);
+      vox.put(0, 8, -2, "#ff4fd8", 0.9);
+      vox.put(2, 8, -2, "gold", 0.75);
+      vox.put(-2, 8, 2, "gold", 0.75);
+      vox.put(2, 8, 2, "gold", 0.75);
+    }
+
+    const bossScale = enemy.isBoss ? (enemy.bossScale || 1.72) : 1;
     const mesh = buildVoxelMesh(vox, {
-      scale: enemy.kind === "roller_golem" ? 0.25 : 0.23,
+      scale: (enemy.kind === "roller_golem" ? 0.25 : 0.23) * bossScale,
       castShadow: !isSoftwareGl,
       receiveShadow: !isSoftwareGl,
     });
     if (enemy.kind === "roller_golem") {
-      mesh.position.y = -0.9;
-      bodyPivot.position.y = 0.9;
+      mesh.position.y = -0.9 * bossScale;
+      bodyPivot.position.y = 0.9 * bossScale;
     }
     bodyPivot.add(mesh);
     grp.add(bodyPivot);
@@ -1291,6 +1958,202 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     return { grp, carriage, beamMesh, coreMesh, beamMat, emitterMat, obs };
   }
 
+  /** Jungle / Ruins wall-mounted blowgun shooter firing poison/temple darts horizontally across the lane. */
+  function buildDartTrapNode(obs) {
+    const grp = new THREE.Group();
+    grp.position.set(obs.x, obs.y, obs.z);
+    grp.rotation.y = obs.yaw || 0;
+
+    const side = obs.side === 1 ? 1 : -1;
+    const span = obs.laserSpan || 18.0;
+    const h = obs.laserHeight || 0.95;
+    const postMat = createOwnedMaterial({ color: "#5c4d35", roughness: 0.86 });
+    const nozzleMat = createOwnedMaterial({
+      color: new THREE.Color("#22c55e"),
+      emissive: new THREE.Color("#16a34a"),
+      emissiveIntensity: 0.3,
+      roughness: 0.3,
+    });
+    const post = new THREE.Mesh(new THREE.BoxGeometry(1.4, h + 1.9, 1.5), postMat);
+    post.position.set(side * (span * 0.5 + 0.65), (h + 1.9) * 0.5, 0);
+    grp.add(post);
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.1, 8), nozzleMat);
+    nozzle.rotation.z = Math.PI * 0.5;
+    nozzle.position.set(side * (span * 0.5), h, 0);
+    grp.add(nozzle);
+
+    // Flying dart arrow + bright poison tip & tail feathers
+    const dartGrp = new THREE.Group();
+    dartGrp.position.set(side * (span * 0.5), h, 0);
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, 1.65, 6),
+      createOwnedMaterial({ color: "#854d0e", roughness: 0.75 }),
+    );
+    shaft.rotation.z = Math.PI * 0.5;
+    dartGrp.add(shaft);
+    const tipMat = createOwnedMaterial({
+      color: new THREE.Color("#a3e635"),
+      emissive: new THREE.Color("#65a30d"),
+      emissiveIntensity: 1.0,
+      roughness: 0.25,
+    });
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.58, 6), tipMat);
+    tip.rotation.z = side === -1 ? -Math.PI * 0.5 : Math.PI * 0.5;
+    tip.position.set(side === -1 ? 0.95 : -0.95, 0, 0);
+    dartGrp.add(tip);
+    const fletch = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.42, 0.08),
+      createOwnedMaterial({ color: "#ef4444", roughness: 0.6 }),
+    );
+    fletch.position.set(side === -1 ? -0.78 : 0.78, 0, 0);
+    dartGrp.add(fletch);
+    dartGrp.visible = false;
+    grp.add(dartGrp);
+
+    return { grp, dartGrp, nozzleMat, obs };
+  }
+
+  /** Ice Cave overhead falling crystal icicle with frost warning target ring on the ice below. */
+  function buildFallingIcicleNode(obs) {
+    const grp = new THREE.Group();
+    grp.position.set(obs.x, obs.y, obs.z);
+    grp.rotation.y = obs.yaw || 0;
+
+    const dropH = obs.dropHeight || 8.6;
+    const rad = obs.radius || 1.45;
+    const ringMat = createOwnedMaterial({
+      color: new THREE.Color("#38bdf8"),
+      emissive: new THREE.Color("#0ea5e9"),
+      emissiveIntensity: 0.85,
+      transparent: true,
+      opacity: 0.2,
+      roughness: 0.2,
+    });
+    const warnRing = new THREE.Mesh(new THREE.TorusGeometry(rad * 0.85, 0.14, 6, 18), ringMat);
+    warnRing.rotation.x = Math.PI * 0.5;
+    warnRing.position.set(0, 0.08, 0);
+    grp.add(warnRing);
+
+    const anchorMat = createOwnedMaterial({ color: "#7dd3fc", roughness: 0.35, metalness: 0.1 });
+    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(rad * 2.2, 0.65, rad * 2.2), anchorMat);
+    ceiling.position.set(0, dropH + 2.35, 0);
+    grp.add(ceiling);
+
+    const icicleMat = createOwnedMaterial({
+      color: new THREE.Color("#e0f2fe"),
+      emissive: new THREE.Color("#38bdf8"),
+      emissiveIntensity: 0.35,
+      roughness: 0.16,
+      metalness: 0.18,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const icicle = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.65, 2.8, 6), icicleMat);
+    icicle.rotation.x = Math.PI;
+    icicle.position.set(0, dropH + 1.0, 0);
+    grp.add(icicle);
+
+    return { grp, icicle, warnRing, ringMat, obs };
+  }
+
+  /** Lava Volcano floor magma geyser erupting a roaring layered fire column. */
+  function buildFlameJetNode(obs) {
+    const grp = new THREE.Group();
+    grp.position.set(obs.x, obs.y, obs.z);
+    grp.rotation.y = obs.yaw || 0;
+
+    const rad = obs.radius || 1.75;
+    const h = obs.height || 5.4;
+    const grateMat = createOwnedMaterial({ color: "#271b19", roughness: 0.9 });
+    const grate = new THREE.Mesh(new THREE.CylinderGeometry(rad * 0.86, rad * 0.96, 0.24, 10), grateMat);
+    grate.position.set(0, 0.1, 0);
+    grp.add(grate);
+
+    const glowMat = createOwnedMaterial({
+      color: new THREE.Color("#fb923c"),
+      emissive: new THREE.Color("#ea580c"),
+      emissiveIntensity: 0.3,
+      roughness: 0.3,
+    });
+    const emberRing = new THREE.Mesh(new THREE.TorusGeometry(rad * 0.72, 0.14, 6, 16), glowMat);
+    emberRing.rotation.x = Math.PI * 0.5;
+    emberRing.position.set(0, 0.24, 0);
+    grp.add(emberRing);
+
+    const outerFlame = new THREE.Mesh(
+      new THREE.ConeGeometry(rad * 0.72, h, 8),
+      createOwnedMaterial({
+        color: new THREE.Color("#f97316"),
+        emissive: new THREE.Color("#dc2626"),
+        emissiveIntensity: 1.25,
+        transparent: true,
+        opacity: 0.88,
+        roughness: 0.2,
+      }),
+    );
+    outerFlame.position.set(0, h * 0.5, 0);
+    outerFlame.visible = false;
+    grp.add(outerFlame);
+
+    const innerFlame = new THREE.Mesh(
+      new THREE.ConeGeometry(rad * 0.38, h * 0.82, 7),
+      createOwnedMaterial({
+        color: new THREE.Color("#fef08a"),
+        emissive: new THREE.Color("#facc15"),
+        emissiveIntensity: 1.4,
+        roughness: 0.15,
+      }),
+    );
+    innerFlame.position.set(0, h * 0.42, 0);
+    innerFlame.visible = false;
+    grp.add(innerFlame);
+
+    return { grp, outerFlame, innerFlame, glowMat, obs, maxH: h };
+  }
+
+  /** Ruins heavy carved sandstone temple drop-block slamming straight down onto the path. */
+  function buildCrushingSlabNode(obs) {
+    const grp = new THREE.Group();
+    grp.position.set(obs.x, obs.y, obs.z);
+    grp.rotation.y = obs.yaw || 0;
+
+    const w = obs.width || 7.8;
+    const l = obs.length || 4.2;
+    const h = obs.height || 2.2;
+    const dropH = obs.dropHeight || 6.4;
+
+    const warnMat = createOwnedMaterial({
+      color: new THREE.Color("#f59e0b"),
+      emissive: new THREE.Color("#d97706"),
+      emissiveIntensity: 0.65,
+      transparent: true,
+      opacity: 0.16,
+      roughness: 0.35,
+    });
+    const warnPlate = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, l), warnMat);
+    warnPlate.position.set(0, 0.05, 0);
+    grp.add(warnPlate);
+
+    const stoneMat = createOwnedMaterial({ color: "#b6935c", roughness: 0.82 });
+    const trimMat = createOwnedMaterial({ color: "#facc15", roughness: 0.35, metalness: 0.4 });
+    const slabGrp = new THREE.Group();
+    slabGrp.position.set(0, dropH, 0);
+    const block = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), stoneMat);
+    block.position.set(0, h * 0.5, 0);
+    slabGrp.add(block);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.38, l + 0.18), trimMat);
+    band.position.set(0, 0.25, 0);
+    slabGrp.add(band);
+    for (const sx of [-1, 1]) {
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, dropH + 2.5, 6), createOwnedMaterial({ color: "#57534e", metalness: 0.5 }));
+      chain.position.set(sx * (w * 0.38), h + (dropH + 2.5) * 0.5, 0);
+      slabGrp.add(chain);
+    }
+    grp.add(slabGrp);
+
+    return { grp, slabGrp, warnMat, obs };
+  }
+
   function buildBoostPadNode(obs) {
     const vox = new Vox(505);
     const hw = Math.max(3, Math.round((obs.width || 3.2) * 0.5 / 0.25));
@@ -1525,6 +2388,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     }
     if (gate.interactionMode === "choice_wall") {
       barrierGroup.visible = false;
+      signMesh.visible = false;
     }
     grp.add(barrierGroup);
 
@@ -1708,16 +2572,179 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     return grp;
   }
 
+  function buildJunglePalmTree(seed = 1) {
+    const grp = new THREE.Group();
+    const barkMat = createOwnedMaterial({ color: seed % 2 === 0 ? "#8a5a32" : "#754b27", roughness: 0.9, metalness: 0.0 });
+    const barkBandMat = createOwnedMaterial({ color: "#5c391c", roughness: 0.92, metalness: 0.0 });
+    const mossBaseMat = createOwnedMaterial({ color: "#3d853a", roughness: 0.88, metalness: 0.0 });
+    const frondColors = ["#2e8c3f", "#45ad4b", "#64c756"];
+    const frondMats = frondColors.map((c) => createOwnedMaterial({ color: c, roughness: 0.72, metalness: 0.02 }));
+    const coconutMat = createOwnedMaterial({ color: "#5c3a1e", roughness: 0.65, metalness: 0.05 });
+
+    // Mossy root base seated at y = 0
+    const root = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.65, 2.1), mossBaseMat);
+    root.position.y = 0.325;
+    grp.add(root);
+
+    // Curved segmented trunk
+    const segs = 6;
+    const lean = ((seed % 3) - 1) * 0.26;
+    let tx = 0;
+    let ty = 0.5;
+    let tz = 0;
+    for (let i = 0; i < segs; i++) {
+      const segW = 1.12 - i * 0.075;
+      const segH = 1.45;
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(segW, segH, segW), i % 2 === 0 ? barkMat : barkBandMat);
+      tx += lean * (i * 0.22);
+      tz += (seed % 2 === 0 ? 1 : -1) * 0.08 * i;
+      seg.position.set(tx, ty + segH * 0.5, tz);
+      seg.rotation.z = -lean * 0.14 * i;
+      grp.add(seg);
+      ty += segH - 0.08;
+    }
+
+    // Crown hub + coconuts
+    const crown = new THREE.Group();
+    crown.position.set(tx, ty, tz);
+    for (let c = 0; c < 3; c++) {
+      const a = (c / 3) * Math.PI * 2 + seed * 0.7;
+      const nut = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), coconutMat);
+      nut.position.set(Math.cos(a) * 0.62, -0.18, Math.sin(a) * 0.62);
+      crown.add(nut);
+    }
+
+    // 7 layered arched palm fronds
+    for (let f = 0; f < 7; f++) {
+      const ang = (f / 7) * Math.PI * 2 + seed * 0.45;
+      const fGrp = new THREE.Group();
+      fGrp.rotation.y = ang;
+      const mat = frondMats[f % frondMats.length];
+      const inner = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.24, 2.3), mat);
+      inner.position.set(0, 0.45, 1.05);
+      inner.rotation.x = -0.26;
+      const mid = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.2, 2.1), mat);
+      mid.position.set(0, 0.62, 2.75);
+      mid.rotation.x = 0.22;
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.16, 1.4), frondMats[(f + 1) % frondMats.length]);
+      tip.position.set(0, -0.02, 4.05);
+      tip.rotation.x = 0.68;
+      fGrp.add(inner, mid, tip);
+      crown.add(fGrp);
+    }
+    grp.add(crown);
+    return grp;
+  }
+
+  function buildTotemPillar(height = 10.5, accentHex = "#facc15", runeHex = "#5ef28c") {
+    const grp = new THREE.Group();
+    const stoneMat = createOwnedMaterial({ color: "#7f877b", roughness: 0.88, metalness: 0.04 });
+    const mossyMat = createOwnedMaterial({ color: "#4c8a47", roughness: 0.86, metalness: 0.02 });
+    const trimMat = createOwnedMaterial({ color: accentHex, roughness: 0.42, metalness: 0.35 });
+    const runeMat = createOwnedMaterial({
+      color: runeHex,
+      emissive: new THREE.Color(runeHex),
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
+    const flameMat = createOwnedMaterial({
+      color: "#ff9d2e",
+      emissive: new THREE.Color("#ff6a00"),
+      emissiveIntensity: 1.25,
+      roughness: 0.2,
+    });
+
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.1, 3.0), stoneMat);
+    plinth.position.y = 0.55;
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(2.05, height, 2.05), stoneMat);
+    shaft.position.y = 1.1 + height * 0.5;
+    const mossBand = new THREE.Mesh(new THREE.BoxGeometry(2.22, 1.1, 2.22), mossyMat);
+    mossBand.position.y = 1.1 + height * 0.32;
+    const goldCollar = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.55, 2.45), trimMat);
+    goldCollar.position.y = 1.1 + height * 0.72;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.9, 2.7), stoneMat);
+    cap.position.y = 1.1 + height + 0.45;
+    grp.add(plinth, shaft, mossBand, goldCollar, cap);
+
+    // Glowing rune eyes on front & back
+    for (const zSide of [-1, 1]) {
+      for (const xSide of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.28, 0.14), runeMat);
+        eye.position.set(xSide * 0.45, 1.1 + height * 0.84, zSide * 1.06);
+        grp.add(eye);
+      }
+    }
+
+    // Torch bowl & voxel flame
+    const bowl = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.45, 1.5), trimMat);
+    bowl.position.y = 1.1 + height + 1.12;
+    const flame = new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.05, 0.88), flameMat);
+    flame.position.y = 1.1 + height + 1.78;
+    flame.rotation.y = Math.PI * 0.25;
+    grp.add(bowl, flame);
+    return grp;
+  }
+
+  function buildJungleFloraPatch(seed = 1) {
+    const grp = new THREE.Group();
+    const stemMat = createOwnedMaterial({ color: "#f6ebd4", roughness: 0.78 });
+    const capMat = createOwnedMaterial({
+      color: seed % 2 === 0 ? "#e6493d" : "#f59e0b",
+      roughness: 0.55,
+    });
+    const dotMat = createOwnedMaterial({ color: "#fff7ed", roughness: 0.65 });
+    const fernMat = createOwnedMaterial({ color: "#3b9c43", roughness: 0.78 });
+
+    const stem = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.85, 0.45), stemMat);
+    stem.position.y = 0.425;
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.48, 1.45), capMat);
+    cap.position.y = 0.96;
+    const d1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.32), dotMat);
+    d1.position.set(0.36, 1.22, 0.28);
+    const d2 = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.28), dotMat);
+    d2.position.set(-0.34, 1.22, -0.25);
+    grp.add(stem, cap, d1, d2);
+
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + seed * 0.5;
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 1.25), fernMat);
+      leaf.position.set(Math.cos(a) * 1.15, 0.24, Math.sin(a) * 1.15);
+      leaf.rotation.y = -a + Math.PI * 0.5;
+      leaf.rotation.x = -0.3;
+      grp.add(leaf);
+    }
+    return grp;
+  }
+
   function buildScenicEnvironment(course) {
     const grp = new THREE.Group();
     const { theme } = course;
+    const isJungle = course.worldId === "jungle";
+    scenicVines = [];
+    jungleFireflies = null;
+    jungleFireflyData = [];
+
+    // Tune canopy hemisphere lighting subtly for Jungle world and restore defaults elsewhere
+    if (isJungle) {
+      hemiLight.color.set("#d9ffeb");
+      hemiLight.groundColor.set("#2f6f3b");
+      hemiLight.intensity = 0.84;
+      sunLight.color.set("#fff0c4");
+      sunLight.intensity = 2.48;
+    } else {
+      hemiLight.color.set("#dff3ff");
+      hemiLight.groundColor.set("#7cb868");
+      hemiLight.intensity = 0.72;
+      sunLight.color.set("#fff4dd");
+      sunLight.intensity = 2.35;
+    }
+
     // Floating sky islands and puffy voxel clouds flanking the obstacle course for rich depth
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+    const cloudMat = createOwnedMaterial({
+      color: isJungle ? "#f6fff6" : "#ffffff",
       roughness: 0.9,
       metalness: 0.0,
     });
-    cloudMat.userData.ownedByCourse = true;
 
     const islandVox = new Vox(910);
     islandVox.box(-5, 0, -5, 5, 2, 5, theme.trackAlt);
@@ -1750,18 +2777,162 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     const spanZ = Math.max(50, maxZ - minZ);
 
     scenicPropBalloons = [];
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2 + 0.3;
-      const radX = spanX * 0.62 + (i % 3) * 11;
-      const radZ = spanZ * 0.62 + ((i + 1) % 3) * 11;
+    const islandCount = isJungle ? 16 : 12;
+    for (let i = 0; i < islandCount; i++) {
+      const ang = (i / islandCount) * Math.PI * 2 + 0.3;
+      const radX = spanX * (isJungle ? 0.58 : 0.62) + (i % 3) * 11;
+      const radZ = spanZ * (isJungle ? 0.58 : 0.62) + ((i + 1) % 3) * 11;
       const x = midX + Math.cos(ang) * radX;
       const z = midZ + Math.sin(ang) * radZ;
       const y = -2.2 + (i % 4) * 1.8;
       const clone = islandProto.clone();
       clone.position.set(x, y, z);
       clone.rotation.y = (i * 1.1) % (Math.PI * 2);
+      if (isJungle) {
+        clone.scale.setScalar(1.0 + (i % 3) * 0.16);
+      }
       grp.add(clone);
       scenicPropBalloons.push({ mesh: clone, baseY: y, phase: i * 0.9 });
+    }
+
+    // Lush Jungle-specific scenery flanking the course: palms, totems, hanging vines, flora & fireflies
+    if (isJungle) {
+      const vineMat = createOwnedMaterial({ color: "#2d7f3e", roughness: 0.85, metalness: 0.0 });
+      const vineLeafMat = createOwnedMaterial({ color: "#58c45e", roughness: 0.72, metalness: 0.02 });
+      const isletTopMat = createOwnedMaterial({ color: "#3d9b49", roughness: 0.86, metalness: 0.0 });
+      const isletRockMat = createOwnedMaterial({ color: "#765438", roughness: 0.92, metalness: 0.0 });
+
+      const stepEvery = Math.max(2, Math.floor(course.platforms.length / 22));
+      for (let i = 0; i < course.platforms.length; i += stepEvery) {
+        const p = course.platforms[i];
+        if (p.kind === "finish" || p.kind === "moving" || p.kind === "crumbling" || p.kind === "hex") continue;
+        const side = i % 2 === 0 ? -1 : 1;
+        const yaw = p.yaw || 0;
+        const rx = Math.cos(yaw);
+        const rz = -Math.sin(yaw);
+        const dist = p.width * 0.5 + 8.5 + (i % 3) * 2.4;
+        const ix = p.x + rx * side * dist;
+        const iz = p.z + rz * side * dist;
+        const iy = p.y - 1.6 + (i % 3) * 0.6;
+
+        // Small floating jungle islet pedestal seated beneath palm / totem
+        const islet = new THREE.Group();
+        islet.position.set(ix, iy, iz);
+        const top = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.3, 5.8), isletTopMat);
+        top.position.y = -0.65;
+        const base = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.8, 4.2), isletRockMat);
+        base.position.y = -2.6;
+        islet.add(top, base);
+
+        if (i % (stepEvery * 3) === 0) {
+          const totem = buildTotemPillar(7.2 + (i % 2) * 2.0, theme.accentColor, "#5ef28c");
+          totem.rotation.y = yaw;
+          islet.add(totem);
+        } else {
+          const palm = buildJunglePalmTree(i + 1);
+          palm.scale.setScalar(0.95 + (i % 4) * 0.14);
+          palm.rotation.y = (i * 1.4) % (Math.PI * 2);
+          islet.add(palm);
+          const flora = buildJungleFloraPatch(i + 3);
+          flora.position.set(side * -1.7, 0, 1.5);
+          islet.add(flora);
+        }
+
+        // Hanging swaying vines beneath the jungle islet
+        for (let v = 0; v < 2; v++) {
+          const vPivot = new THREE.Group();
+          const vx = (v === 0 ? -1.9 : 1.9);
+          const vz = (v === 0 ? 1.6 : -1.5);
+          vPivot.position.set(vx, -1.25, vz);
+          const vLen = 4.2 + ((i + v) % 3) * 1.6;
+          const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.24, vLen, 0.24), vineMat);
+          stalk.position.y = -vLen * 0.5;
+          const leafBud = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.28), vineLeafMat);
+          leafBud.position.y = -vLen + 0.35;
+          vPivot.add(stalk, leafBud);
+          islet.add(vPivot);
+          scenicVines.push({ mesh: vPivot, phase: i * 0.7 + v * 1.9 });
+        }
+
+        grp.add(islet);
+      }
+
+      // Hanging vine garlands under select main track platforms
+      for (let i = 0; i < course.platforms.length; i += 3) {
+        const p = course.platforms[i];
+        if (p.kind !== "normal" && p.kind !== "checkpoint") continue;
+        const yaw = p.yaw || 0;
+        const rx = Math.cos(yaw);
+        const rz = -Math.sin(yaw);
+        for (const s of [-1, 1]) {
+          const vp = new THREE.Group();
+          vp.position.set(
+            p.x + rx * s * (p.width * 0.46),
+            p.y - (p.thickness || 1.6) + 0.1,
+            p.z + rz * s * (p.width * 0.46),
+          );
+          const vLen = 2.6 + ((i + (s > 0 ? 1 : 0)) % 3) * 1.1;
+          const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.2, vLen, 0.2), vineMat);
+          stalk.position.y = -vLen * 0.5;
+          const bud = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.24), vineLeafMat);
+          bud.position.y = -vLen + 0.25;
+          vp.add(stalk, bud);
+          grp.add(vp);
+          scenicVines.push({ mesh: vp, phase: i * 0.5 + s });
+        }
+      }
+
+      // Drifting golden-emerald tropical fireflies (InstancedMesh, zero GC per frame)
+      const fireflyCount = 80;
+      const fGeo = new THREE.BoxGeometry(0.26, 0.26, 0.26);
+      const fMat = createOwnedMaterial({
+        color: "#fde047",
+        emissive: new THREE.Color("#bef264"),
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+        transparent: true,
+        opacity: 0.9,
+      });
+      jungleFireflies = new THREE.InstancedMesh(fGeo, fMat, fireflyCount);
+      jungleFireflies.frustumCulled = false;
+      for (let i = 0; i < fireflyCount; i++) {
+        const host = course.platforms[i % Math.max(1, course.platforms.length)];
+        const angle = (i * 2.399) % (Math.PI * 2);
+        const spread = 5 + (i % 6) * 2.8;
+        const bx = (host?.x ?? 0) + Math.cos(angle) * spread;
+        const by = (host?.y ?? 2) + 2.0 + (i % 5) * 1.3;
+        const bz = (host?.z ?? 0) + Math.sin(angle) * spread;
+        jungleFireflyData.push({ bx, by, bz, phase: i * 0.83, amp: 0.7 + (i % 4) * 0.35 });
+        _ffDummy.position.set(bx, by, bz);
+        _ffDummy.scale.setScalar(0.75 + (i % 3) * 0.22);
+        _ffDummy.updateMatrix();
+        jungleFireflies.setMatrixAt(i, _ffDummy.matrix);
+      }
+      jungleFireflies.instanceMatrix.needsUpdate = true;
+      grp.add(jungleFireflies);
+    }
+
+    // Epic Boss Arena flanking Totem Pillars for any world level featuring a Boss (e.g. jungle-3 Totem-Krone)
+    const bossEnemy = (course.enemies || []).find((e) => e.isBoss);
+    if (bossEnemy) {
+      const bYaw = bossEnemy.yaw || 0;
+      const fx = -Math.sin(bYaw);
+      const fz = -Math.cos(bYaw);
+      const rx = Math.cos(bYaw);
+      const rz = -Math.sin(bYaw);
+      const runeColor = isJungle ? "#5ef28c" : theme.accentColor;
+      for (const sSide of [-1, 1]) {
+        for (const fOff of [-8.5, 8.5]) {
+          const pillar = buildTotemPillar(11.5, theme.accentColor, runeColor);
+          pillar.position.set(
+            bossEnemy.x + rx * sSide * 13.8 + fx * fOff,
+            bossEnemy.y - 0.1,
+            bossEnemy.z + rz * sSide * 13.8 + fz * fOff,
+          );
+          pillar.rotation.y = bYaw;
+          grp.add(pillar);
+        }
+      }
     }
 
     // Puffy horizon clouds circling the sky arena
@@ -1787,35 +2958,42 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     return grp;
   }
 
-  function buildWallNode(w, theme) {
+  function buildWallNode(w, theme, texPack) {
     const grp = new THREE.Group();
     grp.position.set(w.x, w.y, w.z);
     grp.rotation.y = w.yaw || 0;
 
-    const wallMat = createOwnedMaterial({
-      color: w.colorOverride || "#334155",
-      roughness: 0.7,
-      metalness: 0.14,
-    });
-    const core = new THREE.Mesh(
-      new THREE.BoxGeometry(w.width, w.height, w.length),
-      wallMat,
-    );
+    const wallMat = texPack
+      ? createOwnedMaterial({
+          map: texPack.wallMat.map,
+          bumpMap: texPack.wallMat.bumpMap,
+          bumpScale: 0.2,
+          color: w.colorOverride || "#e2d8c8",
+          roughness: texPack.biome === "ice_cave" ? 0.36 : 0.84,
+          metalness: texPack.biome === "ice_cave" ? 0.14 : 0.08,
+        })
+      : createOwnedMaterial({
+          color: w.colorOverride || "#334155",
+          roughness: 0.7,
+          metalness: 0.14,
+        });
+    const coreGeo = scaleBoxUvs(new THREE.BoxGeometry(w.width, w.height, w.length), w.width, w.height, w.length, 3.6);
+    const core = new THREE.Mesh(coreGeo, wallMat);
     core.position.set(0, w.height * 0.5, 0);
     core.castShadow = !isSoftwareGl;
     core.receiveShadow = !isSoftwareGl;
     grp.add(core);
 
-    const capMat = createOwnedMaterial({
-      color: theme.trackTrim,
-      roughness: 0.5,
-      metalness: 0.18,
-    });
-    const cap = new THREE.Mesh(
-      new THREE.BoxGeometry(w.width + 0.25, 0.34, w.length + 0.22),
-      capMat,
-    );
-    cap.position.set(0, w.height - 0.15, 0);
+    const capMat = texPack
+      ? texPack.capMat
+      : createOwnedMaterial({
+          color: theme.trackTrim,
+          roughness: 0.5,
+          metalness: 0.18,
+        });
+    const capGeo = scaleBoxUvs(new THREE.BoxGeometry(w.width + 0.3, 0.38, w.length + 0.28), w.width + 0.3, 0.38, w.length + 0.28, 3.2);
+    const cap = new THREE.Mesh(capGeo, capMat);
+    cap.position.set(0, w.height - 0.12, 0);
     grp.add(cap);
 
     if (w.wallJump) {
@@ -1837,7 +3015,220 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     return grp;
   }
 
-  function buildClimbBackdropNode(zone, theme) {
+  function buildCorridorSideWalls(course, theme, texPack) {
+    const grp = new THREE.Group();
+    if (!texPack || !course?.sideWalls?.length) return grp;
+
+    const biome = texPack.biome;
+    const isJungleLike = biome === "jungle";
+    const torchMat =
+      biome === "lava_volcano" || biome === "jungle" || biome === "ruins"
+        ? createOwnedMaterial({
+            color: new THREE.Color("#fde047"),
+            emissive: new THREE.Color(biome === "ruins" ? "#10b981" : "#f97316"),
+            emissiveIntensity: 1.05,
+            roughness: 0.25,
+          })
+        : null;
+    const vineMat = isJungleLike ? createOwnedMaterial({ color: "#2d6e32", roughness: 0.88 }) : null;
+    const vineLeafMat = isJungleLike ? createOwnedMaterial({ color: "#52d166", roughness: 0.68 }) : null;
+    const fernMat =
+      isJungleLike || biome === "ruins"
+        ? createOwnedMaterial({ color: "#3d9c40", roughness: 0.82 })
+        : null;
+
+    const rng = mulberry32Tex(9017 + (course.level || 1) * 131);
+
+    for (let i = 0; i < course.sideWalls.length; i++) {
+      const sw = course.sideWalls[i];
+      const segGrp = new THREE.Group();
+      segGrp.position.set(sw.x, 0, sw.z);
+      segGrp.rotation.y = sw.yaw || 0;
+
+      if (sw.kind === "skirt") {
+        const skirtGeo = scaleBoxUvs(
+          new THREE.BoxGeometry(sw.width, sw.height, sw.length),
+          sw.width,
+          sw.height,
+          sw.length,
+          4.0,
+        );
+        const skirt = new THREE.Mesh(skirtGeo, texPack.curbMat);
+        skirt.position.set(0, sw.y + sw.height * 0.5, 0);
+        segGrp.add(skirt);
+        grp.add(segGrp);
+        continue;
+      }
+
+      if (sw.kind === "ramp_bank") {
+        const skirtH = 11.5;
+        const midY = sw.midY ?? sw.hostY;
+        const slopeAngle = sw.slopeAngle || 0;
+        const bankGeo = scaleBoxUvs(
+          new THREE.BoxGeometry(sw.width, skirtH, sw.length),
+          sw.width,
+          skirtH,
+          sw.length,
+          4.5,
+        );
+        const bank = new THREE.Mesh(bankGeo, texPack.wallMat);
+        bank.position.set(0, midY + sw.riseAbove - skirtH * 0.5, 0);
+        bank.rotation.x = slopeAngle;
+        bank.receiveShadow = !isSoftwareGl;
+        segGrp.add(bank);
+
+        const capGeo = scaleBoxUvs(
+          new THREE.BoxGeometry(sw.width + 0.45, 0.58, sw.length + 0.3),
+          sw.width + 0.45,
+          0.58,
+          sw.length + 0.3,
+          4.0,
+        );
+        const turf = new THREE.Mesh(capGeo, texPack.capMat);
+        turf.position.set(0, midY + sw.riseAbove + 0.27, 0);
+        turf.rotation.x = slopeAngle;
+        turf.receiveShadow = !isSoftwareGl;
+        segGrp.add(turf);
+        grp.add(segGrp);
+        continue;
+      }
+
+      if (sw.kind === "curb") {
+        const curbTopY = sw.hostY + sw.riseAbove;
+        const curbTotalH = sw.riseAbove + 4.8;
+        const curbGeo = scaleBoxUvs(
+          new THREE.BoxGeometry(sw.width, curbTotalH, sw.length),
+          sw.width,
+          curbTotalH,
+          sw.length,
+          3.8,
+        );
+        const curb = new THREE.Mesh(curbGeo, texPack.curbMat);
+        curb.position.set(0, curbTopY - curbTotalH * 0.5, 0);
+        curb.castShadow = !isSoftwareGl;
+        curb.receiveShadow = !isSoftwareGl;
+        segGrp.add(curb);
+
+        const curbCapGeo = scaleBoxUvs(
+          new THREE.BoxGeometry(sw.width + 0.24, 0.28, sw.length + 0.14),
+          sw.width + 0.24,
+          0.28,
+          sw.length + 0.14,
+          3.4,
+        );
+        const curbCap = new THREE.Mesh(curbCapGeo, texPack.capMat);
+        curbCap.position.set(0, curbTopY + 0.12, 0);
+        curbCap.receiveShadow = !isSoftwareGl;
+        segGrp.add(curbCap);
+
+        if (sw.hasPalisade) {
+          const fenceH = 1.65;
+          const fenceLen = Math.min(sw.length - 1.2, 12.0);
+          const fenceGeo = scaleBoxUvs(
+            new THREE.BoxGeometry(0.42, fenceH, fenceLen),
+            0.42,
+            fenceH,
+            fenceLen,
+            2.8,
+            2.2,
+          );
+          const fence = new THREE.Mesh(fenceGeo, texPack.woodMat);
+          fence.position.set(0, curbTopY + 0.24 + fenceH * 0.5, 0);
+          fence.castShadow = !isSoftwareGl;
+          segGrp.add(fence);
+        }
+        grp.add(segGrp);
+        continue;
+      }
+
+      // Outer stepped canyon cliff / temple wall rendered directly from collider bounds
+      const riseAbove = sw.riseAbove;
+      const cliffTopY = sw.hostY + riseAbove;
+      const cliffTotalH = cliffTopY - sw.y;
+      const cliffGeo = scaleBoxUvs(
+        new THREE.BoxGeometry(sw.width, cliffTotalH, sw.length),
+        sw.width,
+        cliffTotalH,
+        sw.length,
+        5.2,
+        4.6,
+      );
+      const cliff = new THREE.Mesh(cliffGeo, texPack.wallMat);
+      cliff.position.set(0, sw.y + cliffTotalH * 0.5, 0);
+      cliff.castShadow = !isSoftwareGl;
+      cliff.receiveShadow = !isSoftwareGl;
+      segGrp.add(cliff);
+
+      const capGeo = scaleBoxUvs(
+        new THREE.BoxGeometry(sw.width + 0.55, 0.72, sw.length + 0.4),
+        sw.width + 0.55,
+        0.72,
+        sw.length + 0.4,
+        4.4,
+      );
+      const cliffCap = new THREE.Mesh(capGeo, texPack.capMat);
+      cliffCap.position.set(0, cliffTopY + 0.32, 0);
+      cliffCap.receiveShadow = !isSoftwareGl;
+      segGrp.add(cliffCap);
+
+      // Temple buttress pillars, torches & foliage seated along the inner face of the outer cliff
+      const innerFaceX = -sw.side * (sw.width * 0.5 - 0.45);
+      const pillarStep = Math.max(9.5, sw.length * 0.5);
+      for (let zOff = -sw.length * 0.42; zOff <= sw.length * 0.42; zOff += pillarStep) {
+        const pHeight = riseAbove + 1.45 + (sw.isFinish ? 2.4 : rng() * 0.95);
+        const pGeo = scaleBoxUvs(
+          new THREE.BoxGeometry(1.55, pHeight + 3.2, 1.55),
+          1.55,
+          pHeight + 3.2,
+          1.55,
+          3.0,
+        );
+        const pillar = new THREE.Mesh(pGeo, texPack.curbMat);
+        pillar.position.set(innerFaceX, sw.hostY + pHeight - (pHeight + 3.2) * 0.5, zOff);
+        pillar.castShadow = !isSoftwareGl;
+        segGrp.add(pillar);
+
+        const pCap = new THREE.Mesh(
+          scaleBoxUvs(new THREE.BoxGeometry(1.9, 0.42, 1.9), 1.9, 0.42, 1.9, 2.5),
+          texPack.capMat,
+        );
+        pCap.position.set(innerFaceX, sw.hostY + pHeight + 0.2, zOff);
+        segGrp.add(pCap);
+
+        if (torchMat && (sw.isFinish || (i % 3 === 0 && zOff <= 0.1))) {
+          const brazier = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.85, 0.65), torchMat);
+          brazier.position.set(innerFaceX, sw.hostY + pHeight + 0.82, zOff);
+          segGrp.add(brazier);
+        }
+
+        if (fernMat && !sw.isFinish && rng() > 0.45) {
+          const tuft = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.72, 1.8), fernMat);
+          tuft.position.set(innerFaceX + sw.side * 1.15, cliffTopY + 0.95, zOff + 1.6);
+          tuft.rotation.y = rng() * Math.PI;
+          segGrp.add(tuft);
+        }
+      }
+
+      if (vineMat && vineLeafMat && sw.length >= 7 && i % 2 === 0) {
+        const vPivot = new THREE.Group();
+        vPivot.position.set(-sw.side * (sw.width * 0.5 + 0.08), cliffTopY + 0.08, (rng() - 0.5) * sw.length * 0.5);
+        const vLen = Math.min(3.8, riseAbove + 1.2) + rng() * 1.1;
+        const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.2, vLen, 0.2), vineMat);
+        stalk.position.y = -vLen * 0.5;
+        const bud = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.54, 0.3), vineLeafMat);
+        bud.position.y = -vLen + 0.25;
+        vPivot.add(stalk, bud);
+        segGrp.add(vPivot);
+        scenicVines.push({ mesh: vPivot, phase: i * 0.8 + sw.side });
+      }
+
+      grp.add(segGrp);
+    }
+
+    return grp;
+  }
+
+  function buildClimbBackdropNode(zone, theme, texPack) {
     const grp = new THREE.Group();
     grp.position.set(zone.x, 0, zone.z);
     grp.rotation.y = zone.yaw || 0;
@@ -1847,24 +3238,70 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     const wallY = zone.yBase - 3.8 + wallH * 0.5;
     const backX = -zone.corridorWidth * 0.5 - 1.75;
 
-    const wallMat = createOwnedMaterial({ color: "#1e293b", roughness: 0.82, metalness: 0.08 });
-    const trimMat = createOwnedMaterial({ color: theme.trackTrim, roughness: 0.58, metalness: 0.14 });
-    const archMat = createOwnedMaterial({ color: "#334155", roughness: 0.7, metalness: 0.1 });
+    const biome = zone.biome || "default";
+    const variant = zone.variant || "classic";
+    const palette =
+      biome === "jungle"
+        ? variant === "canopy_bounce"
+          ? { wall: "#b6cfad", trim: "#5b7d42", arch: "#4b6b3a", arrow: zone.accentColor || "#a3e635", emissive: "#65a30d", cap: "#3f7d3a" }
+          : variant === "vine_switchback"
+            ? { wall: "#9fc4a2", trim: "#3e6945", arch: "#2f573a", arrow: zone.accentColor || "#facc15", emissive: "#ca8a04", cap: "#2f6c3c" }
+            : { wall: "#b5b09a", trim: "#687354", arch: "#4d5946", arrow: zone.accentColor || "#f59e0b", emissive: "#d97706", cap: "#4b603d" }
+        : biome === "ice_cave"
+          ? { wall: "#c2e4ff", trim: "#93c5fd", arch: "#2c5882", arrow: zone.accentColor || "#7dd3fc", emissive: "#38bdf8", cap: "#bae6fd" }
+          : biome === "lava_volcano"
+            ? { wall: "#c29285", trim: "#52231e", arch: "#401d19", arrow: zone.accentColor || "#fb923c", emissive: "#ff6a00", cap: "#6c2419" }
+            : biome === "ruins"
+              ? { wall: "#e3cfa6", trim: "#d6b87c", arch: "#7d6746", arrow: zone.accentColor || "#34d399", emissive: "#10b981", cap: "#e7d29b" }
+              : { wall: "#d4c4ac", trim: theme.trackTrim, arch: "#334155", arrow: zone.accentColor || "#5ce6db", emissive: "#22d3ee", cap: theme.trackTrim };
+
+    const wallMat = texPack
+      ? createOwnedMaterial({
+          map: texPack.wallMat.map,
+          bumpMap: texPack.wallMat.bumpMap,
+          bumpScale: 0.28,
+          color: palette.wall,
+          roughness: biome === "ice_cave" ? 0.38 : 0.86,
+          metalness: biome === "ice_cave" ? 0.16 : 0.06,
+        })
+      : createOwnedMaterial({ color: palette.wall, roughness: 0.84, metalness: biome === "ice_cave" ? 0.18 : 0.08 });
+    const trimMat = texPack
+      ? texPack.curbMat
+      : createOwnedMaterial({ color: palette.trim, roughness: 0.58, metalness: 0.14 });
+    const archMat = createOwnedMaterial({ color: palette.arch, roughness: 0.72, metalness: 0.1 });
+    const capMat = texPack
+      ? texPack.capMat
+      : createOwnedMaterial({ color: palette.cap, roughness: biome === "ice_cave" ? 0.32 : 0.72, metalness: biome === "ice_cave" ? 0.2 : 0.06 });
     const arrowMat = createOwnedMaterial({
-      color: new THREE.Color("#5ce6db"),
-      emissive: new THREE.Color("#22d3ee"),
-      emissiveIntensity: 0.68,
-      roughness: 0.3,
+      color: new THREE.Color(palette.arrow),
+      emissive: new THREE.Color(palette.emissive),
+      emissiveIntensity: 0.72,
+      roughness: 0.28,
     });
 
-    const backdrop = new THREE.Mesh(new THREE.BoxGeometry(1.15, wallH, wallW), wallMat);
+    const backdropGeo = scaleBoxUvs(new THREE.BoxGeometry(1.15, wallH, wallW), 1.15, wallH, wallW, 5.2, 4.8);
+    const backdrop = new THREE.Mesh(backdropGeo, wallMat);
     backdrop.position.set(backX, wallY, 0);
     backdrop.receiveShadow = !isSoftwareGl;
     grp.add(backdrop);
 
     // Architectural stone buttresses, alcoves & glowing climb chevrons along the multi-tier 2D tower
+    const vineMat = (biome === "jungle" || biome === "default") ? createOwnedMaterial({ color: "#2d6e32", roughness: 0.86 }) : null;
+    const vineLeafMat = (biome === "jungle" || biome === "default") ? createOwnedMaterial({ color: "#4ade80", roughness: 0.65 }) : null;
+    const torchMat =
+      variant === "totem_gauntlet" || biome === "lava_volcano" || biome === "default"
+        ? createOwnedMaterial({
+            color: new THREE.Color("#fde047"),
+            emissive: new THREE.Color("#f97316"),
+            emissiveIntensity: 1.05,
+            roughness: 0.25,
+          })
+        : null;
+
+    const pillarGeo = scaleBoxUvs(new THREE.BoxGeometry(1.55, wallH + 0.6, 1.45), 1.55, wallH + 0.6, 1.45, 3.6);
+    let colIdx = 0;
     for (let zOff = -wallW * 0.45; zOff <= wallW * 0.45; zOff += 8.2) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.55, wallH + 0.6, 1.45), trimMat);
+      const pillar = new THREE.Mesh(pillarGeo, trimMat);
       pillar.position.set(backX + 0.28, wallY, zOff);
       grp.add(pillar);
 
@@ -1881,16 +3318,435 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         rBar.rotation.x = -0.55;
         grp.add(lBar, rBar);
       }
+
+      if ((biome === "jungle" || biome === "default") && vineMat && vineLeafMat && colIdx % 2 === 0) {
+        const vPivot = new THREE.Group();
+        vPivot.position.set(backX + 0.95, zone.yTop + 7.7, zOff + 2.1);
+        const vLen = 5.4 + (colIdx % 3) * 2.1;
+        const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.22, vLen, 0.22), vineMat);
+        stalk.position.y = -vLen * 0.5;
+        const bud = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.36), vineLeafMat);
+        bud.position.y = -vLen + 0.3;
+        vPivot.add(stalk, bud);
+        grp.add(vPivot);
+        scenicVines.push({ mesh: vPivot, phase: colIdx * 1.1 + (zone.x * 0.05) });
+      }
+
+      if (biome === "lava_volcano" && torchMat) {
+        const lavaStrip = new THREE.Mesh(new THREE.BoxGeometry(0.18, wallH * 0.85, 0.42), torchMat);
+        lavaStrip.position.set(backX + 0.78, wallY, zOff + 4.1);
+        grp.add(lavaStrip);
+      } else if ((variant === "totem_gauntlet" || biome === "default") && torchMat && colIdx % 2 === 1) {
+        const flame = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.92, 0.62), torchMat);
+        flame.position.set(backX + 0.65, zone.yTop + 9.9, zOff);
+        grp.add(flame);
+      }
+      colIdx++;
     }
 
-    // Citadel battlements along top edge
-    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.0, wallW + 0.8), trimMat);
+    // Citadel battlements / biome roofline along top edge
+    const cap = new THREE.Mesh(scaleBoxUvs(new THREE.BoxGeometry(1.95, 1.1, wallW + 0.8), 1.95, 1.1, wallW + 0.8, 4.2), capMat);
     cap.position.set(backX + 0.2, zone.yTop + 8.1, 0);
     grp.add(cap);
     for (let zOff = -wallW * 0.46; zOff <= wallW * 0.46; zOff += 5.0) {
-      const merlon = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.4, 2.2), trimMat);
-      merlon.position.set(backX + 0.2, zone.yTop + 9.2, zOff);
-      grp.add(merlon);
+      if (biome === "ice_cave") {
+        const spireH = 1.6 + ((Math.round(Math.abs(zOff)) % 3) * 0.65);
+        const spire = new THREE.Mesh(new THREE.BoxGeometry(1.2, spireH, 1.3), capMat);
+        spire.position.set(backX + 0.2, zone.yTop + 8.6 + spireH * 0.5, zOff);
+        grp.add(spire);
+      } else {
+        const merlon = new THREE.Mesh(
+          new THREE.BoxGeometry(1.75, biome === "jungle" ? 1.1 : 1.4, biome === "jungle" ? 3.2 : 2.2),
+          biome === "jungle" ? capMat : trimMat,
+        );
+        merlon.position.set(backX + 0.2, zone.yTop + 9.1, zOff);
+        grp.add(merlon);
+      }
+    }
+
+    return grp;
+  }
+
+  /** Builds a grounded timber-and-stone jungle arch with a real swinging leafy vine & golden grab ring. */
+  function buildSwingableVineNode(vine, texPack) {
+    const grp = new THREE.Group();
+    grp.position.set(vine.pivotX, vine.pivotY, vine.pivotZ);
+    grp.rotation.y = vine.yaw || 0;
+
+    const beamMat = texPack?.woodMat || createOwnedMaterial({ color: "#6b4423", roughness: 0.88 });
+    const stoneMat = texPack?.curbMat || createOwnedMaterial({ color: "#5c5b4f", roughness: 0.85 });
+    const vineStemMat = createOwnedMaterial({ color: "#2d6a30", roughness: 0.78 });
+    const leafMat = createOwnedMaterial({ color: "#4ade80", roughness: 0.58 });
+    const gripMat = createOwnedMaterial({
+      color: new THREE.Color("#fde047"),
+      emissive: new THREE.Color("#f59e0b"),
+      emissiveIntensity: 0.65,
+      roughness: 0.28,
+      metalness: 0.25,
+    });
+
+    const halfSpan = (vine.spanWidth || 22) * 0.5;
+    // Two tall canyon support pillars descending into the gorge
+    const pillarH = 26.0;
+    for (const side of [-1, 1]) {
+      const pillar = new THREE.Mesh(
+        scaleBoxUvs(new THREE.BoxGeometry(1.75, pillarH, 1.75), 1.75, pillarH, 1.75, 4.0),
+        stoneMat,
+      );
+      pillar.position.set(side * halfSpan, -pillarH * 0.5 + 0.9, 0);
+      grp.add(pillar);
+
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.85, 2.35), beamMat);
+      cap.position.set(side * halfSpan, 0.85, 0);
+      grp.add(cap);
+
+      // Decorative moss & frond tufts capping each canyon post
+      const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(1.35, 0), leafMat);
+      tuft.scale.set(1.25, 0.65, 1.25);
+      tuft.position.set(side * halfSpan, 1.55, 0);
+      grp.add(tuft);
+    }
+
+    // Thick overhead timber crossbar anchoring the vine
+    const beamLen = halfSpan * 2 + 2.2;
+    const beam = new THREE.Mesh(
+      scaleBoxUvs(new THREE.BoxGeometry(beamLen, 0.95, 1.05), beamLen, 0.95, 1.05, 3.2),
+      beamMat,
+    );
+    beam.position.set(0, 0.42, 0);
+    grp.add(beam);
+
+    // Hanging vine pivot matching getVineTipPositionAt(vine, t) via rotation.x = angle
+    const swingPivot = new THREE.Group();
+    grp.add(swingPivot);
+
+    const knot = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.6, 8), vineStemMat);
+    knot.rotation.z = Math.PI * 0.5;
+    swingPivot.add(knot);
+
+    const segs = 6;
+    const segLen = vine.length / segs;
+    for (let s = 0; s < segs; s++) {
+      const seg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16 - s * 0.008, 0.19 - s * 0.008, segLen + 0.1, 7),
+        vineStemMat,
+      );
+      seg.position.set(Math.sin(s * 1.1) * 0.06, -(s + 0.5) * segLen, 0);
+      swingPivot.add(seg);
+
+      // Spiral leafy sprigs along the vine
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.18, 0.42), leafMat);
+      leaf.position.set(s % 2 === 0 ? 0.34 : -0.34, -(s + 0.55) * segLen, 0);
+      leaf.rotation.z = s % 2 === 0 ? -0.45 : 0.45;
+      swingPivot.add(leaf);
+    }
+
+    // Bright golden grab handle ring & berry knot at the tip
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.14, 8, 16), gripMat);
+    ring.position.set(0, -vine.length, 0);
+    swingPivot.add(ring);
+    const gripBulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), gripMat);
+    gripBulb.position.set(0, -vine.length + 0.28, 0);
+    swingPivot.add(gripBulb);
+
+    return { vine, grp, swingPivot, gripMat, ring };
+  }
+
+  /**
+   * Builds non-blocking architectural framing matching each world level's title
+   * (Blätterpfad, Lianen-Schlucht, Totem-Krone, Frosttunnel, Gletscherwippe, Eiskammer,
+   *  Aschegrat, Magma-Kammer, Kraterkern, Säulenhof, Schattenhalle, Tempelspitze).
+   */
+  function buildLevelSignatureProps(course, theme, texPack) {
+    const grp = new THREE.Group();
+    const levelId = course.worldLevelId || "";
+    if (!levelId) return grp;
+
+    const isNearAny = (arr, x, z, r) => {
+      for (const item of arr || []) {
+        if (Math.hypot(x - item.x, z - item.z) < r) return true;
+      }
+      return false;
+    };
+    const isNearClimb = (x, y, z) => {
+      for (const cz of course.climbZones || []) {
+        if (Math.hypot(x - cz.x, z - cz.z) < Math.max(cz.length, cz.corridorWidth) * 0.9 + 14 && y >= cz.yBase - 8 && y <= cz.yTop + 14) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const candidates = (course.platforms || []).filter((p) => {
+      if (p.kind !== "static" && p.kind !== "ice" && p.kind !== "seesaw" && p.kind !== "normal") return false;
+      if (p.id.includes("corner") || p.id.includes("start") || p.id.includes("laneL") || p.id.includes("laneR")) return false;
+      if (p.width < 12) return false;
+      if (isNearClimb(p.x, p.y, p.z)) return false;
+      if (isNearAny(course.gates, p.x, p.z, 11)) return false;
+      if (isNearAny(course.choiceWalls, p.x, p.z, 11)) return false;
+      if (isNearAny(course.wordSwitches, p.x, p.z, 14)) return false;
+      return true;
+    });
+
+    const selected = candidates.filter((_, idx) => idx % 2 === 0).slice(0, 12);
+    const stoneMat = texPack?.curbMat || createOwnedMaterial({ color: theme.trackTrim, roughness: 0.72 });
+    const wallMat = texPack?.wallMat || createOwnedMaterial({ color: theme.trackAlt, roughness: 0.8 });
+    const woodMat = texPack?.woodMat || createOwnedMaterial({ color: "#6b4423", roughness: 0.86 });
+
+    const makeAnchor = (p, clearancePad = 1.9) => {
+      const a = new THREE.Group();
+      a.position.set(p.x, p.y, p.z);
+      a.rotation.y = p.yaw || 0;
+      grp.add(a);
+      return { a, halfW: p.width * 0.5 + clearancePad };
+    };
+
+    if (levelId === "jungle-1") {
+      // "Blätterpfad": lush overarching canopy leaf arches framing straightaways
+      const leafDark = createOwnedMaterial({ color: "#2d6a30", roughness: 0.75 });
+      const leafBright = createOwnedMaterial({ color: "#65a30d", roughness: 0.6 });
+      for (const p of selected.slice(0, 9)) {
+        const { a, halfW } = makeAnchor(p, 2.2);
+        const h = 9.2;
+        for (const side of [-1, 1]) {
+          const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.72, h, 7), woodMat);
+          trunk.position.set(side * halfW, h * 0.5, 0);
+          trunk.rotation.z = side * 0.14;
+          a.add(trunk);
+        }
+        const canopy = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.15, 1.35, 3.6), leafDark);
+        canopy.position.set(0, h + 0.55, 0);
+        a.add(canopy);
+        for (let f = -1; f <= 1; f++) {
+          const frond = new THREE.Mesh(new THREE.DodecahedronGeometry(1.7, 0), f === 0 ? leafBright : leafDark);
+          frond.scale.set(1.85, 0.52, 1.25);
+          frond.position.set(f * (halfW * 0.52), h + 1.15, 0);
+          a.add(frond);
+        }
+      }
+    } else if (levelId === "jungle-2") {
+      // "Lianen-Schlucht": canyon fern garlands & hanging decorative vines flanking ledges
+      const fernMat = createOwnedMaterial({ color: "#22c55e", roughness: 0.68 });
+      const vineMat = createOwnedMaterial({ color: "#15803d", roughness: 0.8 });
+      for (const p of selected.slice(0, 10)) {
+        const { a, halfW } = makeAnchor(p, 2.3);
+        const h = 9.8;
+        for (const side of [-1, 1]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(1.0, h, 1.0), woodMat);
+          post.position.set(side * halfW, h * 0.5, 0);
+          a.add(post);
+          const fern = new THREE.Mesh(new THREE.DodecahedronGeometry(1.4, 0), fernMat);
+          fern.scale.set(1.2, 0.65, 1.5);
+          fern.position.set(side * (halfW - 0.5), h - 0.3, 0);
+          a.add(fern);
+          // Draping corner vine strand (safely off the track edge)
+          const drape = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.08, 4.6, 6), vineMat);
+          drape.position.set(side * (halfW - 1.1), h - 2.6, 0);
+          a.add(drape);
+        }
+      }
+    } else if (levelId === "jungle-3") {
+      // "Totem-Krone": carved glowing totem colonnade + floating golden crown ring at the boss arena
+      const glowMat = createOwnedMaterial({
+        color: new THREE.Color("#facc15"),
+        emissive: new THREE.Color("#d97706"),
+        emissiveIntensity: 0.9,
+        roughness: 0.3,
+      });
+      const tealMat = createOwnedMaterial({ color: "#14b8a6", roughness: 0.45 });
+      for (const p of selected.slice(0, 9)) {
+        const { a, halfW } = makeAnchor(p, 2.4);
+        for (const side of [-1, 1]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(1.5, 7.6, 1.5), stoneMat);
+          col.position.set(side * halfW, 3.8, 0);
+          a.add(col);
+          const mask = new THREE.Mesh(new THREE.BoxGeometry(1.85, 1.6, 1.85), tealMat);
+          mask.position.set(side * halfW, 6.2, 0);
+          a.add(mask);
+          const eye = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 1.98), glowMat);
+          eye.position.set(side * halfW, 6.35, 0);
+          a.add(eye);
+        }
+      }
+      if (course.boss) {
+        const arena = [...(course.platforms || [])].reverse().find((p) => p.kind === "static" && p.width >= 24);
+        if (arena) {
+          const crownRing = new THREE.Mesh(new THREE.TorusGeometry(Math.max(10, arena.width * 0.46), 0.45, 8, 28), glowMat);
+          crownRing.rotation.x = Math.PI * 0.5;
+          crownRing.position.set(arena.x, arena.y + 9.8, arena.z);
+          grp.add(crownRing);
+          sigPulseObjects.push({ mesh: crownRing, kind: "spin_y", speed: 0.45, baseY: arena.y + 9.8 });
+        }
+      }
+    } else if (levelId === "ice_cave-1") {
+      // "Frosttunnel": frosted crystalline archway ribs spanning straightaways
+      const iceArchMat = createOwnedMaterial({
+        color: "#bae6fd",
+        emissive: "#0284c7",
+        emissiveIntensity: 0.25,
+        roughness: 0.2,
+        metalness: 0.15,
+        transparent: true,
+        opacity: 0.78,
+      });
+      for (const p of selected.slice(0, 10)) {
+        const { a, halfW } = makeAnchor(p, 2.2);
+        const h = 9.4;
+        const arch = new THREE.Mesh(new THREE.TorusGeometry(halfW, 0.95, 7, 16, Math.PI), iceArchMat);
+        arch.position.set(0, 1.8, 0);
+        a.add(arch);
+        for (const side of [-1, 1]) {
+          const icicle = new THREE.Mesh(new THREE.ConeGeometry(0.45, 2.1, 6), iceArchMat);
+          icicle.rotation.x = Math.PI;
+          icicle.position.set(side * (halfW * 0.48), h - 0.1, 0);
+          a.add(icicle);
+        }
+      }
+    } else if (levelId === "ice_cave-2") {
+      // "Gletscherwippe": towering glacier spire pylons flanking seesaw spans
+      const spireMat = createOwnedMaterial({ color: "#7dd3fc", roughness: 0.24, metalness: 0.18 });
+      const seesawTargets = (course.platforms || []).filter((p) => p.kind === "seesaw" || p.kind === "ice").slice(0, 10);
+      for (const p of seesawTargets.length ? seesawTargets : selected.slice(0, 8)) {
+        const { a, halfW } = makeAnchor(p, 3.0);
+        for (const side of [-1, 1]) {
+          const spire = new THREE.Mesh(new THREE.ConeGeometry(1.6, 11.2, 6), spireMat);
+          spire.position.set(side * halfW, 5.2, 0);
+          a.add(spire);
+        }
+      }
+    } else if (levelId === "ice_cave-3") {
+      // "Eiskammer": grand crystal vault arches framing chamber & boss arena
+      const vaultMat = createOwnedMaterial({
+        color: "#e0f2fe",
+        emissive: "#38bdf8",
+        emissiveIntensity: 0.35,
+        roughness: 0.18,
+        metalness: 0.22,
+      });
+      for (const p of selected.slice(0, 9)) {
+        const { a, halfW } = makeAnchor(p, 2.6);
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(halfW + 0.5, 0.72, 6, 18, Math.PI), vaultMat);
+        rib.position.set(0, 1.5, 0);
+        a.add(rib);
+      }
+    } else if (levelId === "lava_volcano-1") {
+      // "Aschegrat": jagged basalt ridge spikes & glowing magma fissure veins
+      const basaltMat = createOwnedMaterial({ color: "#2b1d1c", roughness: 0.92 });
+      const emberMat = createOwnedMaterial({
+        color: new THREE.Color("#fb923c"),
+        emissive: new THREE.Color("#ea580c"),
+        emissiveIntensity: 1.05,
+        roughness: 0.35,
+      });
+      for (const p of selected.slice(0, 11)) {
+        const { a, halfW } = makeAnchor(p, 2.6);
+        for (const side of [-1, 1]) {
+          const spike = new THREE.Mesh(new THREE.ConeGeometry(1.65, 8.8, 5), basaltMat);
+          spike.position.set(side * halfW, 3.8, 0);
+          spike.rotation.z = side * -0.18;
+          a.add(spike);
+          const vein = new THREE.Mesh(new THREE.BoxGeometry(0.42, 4.6, 0.42), emberMat);
+          vein.position.set(side * (halfW - 0.8), 2.1, 0);
+          a.add(vein);
+        }
+      }
+    } else if (levelId === "lava_volcano-2") {
+      // "Magma-Kammer": flaming obsidian chamber pillars & ember lintels
+      const obsMat = createOwnedMaterial({ color: "#1c1314", roughness: 0.78, metalness: 0.12 });
+      const magmaMat = createOwnedMaterial({
+        color: new THREE.Color("#f97316"),
+        emissive: new THREE.Color("#dc2626"),
+        emissiveIntensity: 1.1,
+        roughness: 0.3,
+      });
+      for (const p of selected.slice(0, 9)) {
+        const { a, halfW } = makeAnchor(p, 2.4);
+        const h = 9.4;
+        for (const side of [-1, 1]) {
+          const pil = new THREE.Mesh(new THREE.BoxGeometry(1.6, h, 1.6), obsMat);
+          pil.position.set(side * halfW, h * 0.5, 0);
+          a.add(pil);
+          const orb = new THREE.Mesh(new THREE.SphereGeometry(0.72, 10, 8), magmaMat);
+          orb.position.set(side * (halfW - 0.9), 6.0, 0);
+          a.add(orb);
+        }
+        const arch = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.15, 0.85, 1.35), obsMat);
+        arch.position.set(0, h + 0.25, 0);
+        a.add(arch);
+      }
+    } else if (levelId === "lava_volcano-3") {
+      // "Kraterkern": blazing caldera monolith ring around the boss & final approach
+      const monolithMat = createOwnedMaterial({ color: "#271715", roughness: 0.88 });
+      const coreGlowMat = createOwnedMaterial({
+        color: new THREE.Color("#fde047"),
+        emissive: new THREE.Color("#f97316"),
+        emissiveIntensity: 1.2,
+        roughness: 0.25,
+      });
+      for (const p of selected.slice(0, 9)) {
+        const { a, halfW } = makeAnchor(p, 2.6);
+        for (const side of [-1, 1]) {
+          const mono = new THREE.Mesh(new THREE.BoxGeometry(1.85, 10.2, 1.85), monolithMat);
+          mono.position.set(side * halfW, 5.1, 0);
+          mono.rotation.z = side * 0.08;
+          a.add(mono);
+          const rune = new THREE.Mesh(new THREE.BoxGeometry(0.42, 6.2, 0.42), coreGlowMat);
+          rune.position.set(side * (halfW - 0.9), 5.0, 0);
+          a.add(rune);
+        }
+      }
+    } else if (levelId === "ruins-1") {
+      // "Säulenhof": grand fluted sandstone colonnade rows flanking the courtyard
+      for (const p of selected.slice(0, 11)) {
+        const { a, halfW } = makeAnchor(p, 2.2);
+        for (const side of [-1, 1]) {
+          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.84, 7.2, 10), wallMat);
+          shaft.position.set(side * halfW, 3.6, 0);
+          a.add(shaft);
+          const base = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.75, 2.0), stoneMat);
+          base.position.set(side * halfW, 0.37, 0);
+          a.add(base);
+          const capital = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.75, 2.1), stoneMat);
+          capital.position.set(side * halfW, 7.3, 0);
+          a.add(capital);
+        }
+      }
+    } else if (levelId === "ruins-2") {
+      // "Schattenhalle": ancient stone lintel beams overhead creating dramatic shadow rhythm
+      for (const p of selected.slice(0, 10)) {
+        const { a, halfW } = makeAnchor(p, 2.2);
+        const h = 9.0;
+        for (const side of [-1, 1]) {
+          const pil = new THREE.Mesh(new THREE.BoxGeometry(1.4, h, 1.4), wallMat);
+          pil.position.set(side * halfW, h * 0.5, 0);
+          a.add(pil);
+        }
+        const lintel = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.2, 1.25, 2.2), stoneMat);
+        lintel.position.set(0, h + 0.4, 0);
+        a.add(lintel);
+      }
+    } else if (levelId === "ruins-3") {
+      // "Tempelspitze": golden-tipped sandstone obelisks lining the apex run
+      const goldTipMat = createOwnedMaterial({
+        color: new THREE.Color("#facc15"),
+        emissive: new THREE.Color("#ca8a04"),
+        emissiveIntensity: 0.55,
+        roughness: 0.25,
+        metalness: 0.65,
+      });
+      for (const p of selected.slice(0, 10)) {
+        const { a, halfW } = makeAnchor(p, 2.4);
+        for (const side of [-1, 1]) {
+          const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.15, 8.6, 4), wallMat);
+          obelisk.rotation.y = Math.PI * 0.25;
+          obelisk.position.set(side * halfW, 4.3, 0);
+          a.add(obelisk);
+          const apex = new THREE.Mesh(new THREE.ConeGeometry(0.76, 1.9, 4), goldTipMat);
+          apex.rotation.y = Math.PI * 0.25;
+          apex.position.set(side * halfW, 9.5, 0);
+          a.add(apex);
+        }
+      }
     }
 
     return grp;
@@ -1924,6 +3780,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     player.knockdownTimer = 0;
     player.hitCooldown = 0;
     player.jumpPadCooldown = 0;
+    player.vineId = null;
+    player.vineCooldown = 0;
+    player.lastVineId = null;
+    player.lastVineCooldown = 0;
     player.squashY = 1;
     player.squashXZ = 1;
     localRig.root.position.set(player.x, player.y, player.z);
@@ -1932,8 +3792,210 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     localRig.applyPose({ dt: 0.016, t: 0, yaw: player.yaw, speed: 0, anim: "idle" });
   }
 
-  function loadCourseLevel(levelNum) {
+  function rebuildDebugHitboxes() {
+    disposeGroupResources(debugHitboxGroup);
+    debugPlayerHitbox = null;
+    debugDynamicHitboxes = [];
+    if (!debugShowHitboxes || !currentCourse) {
+      debugHitboxGroup.visible = false;
+      return;
+    }
+    debugHitboxGroup.visible = true;
+
+    const addWireBox = (w, h, l, colorHex, x, y, z, yaw = 0) => {
+      const boxGeo = new THREE.BoxGeometry(Math.max(0.15, w), Math.max(0.15, h), Math.max(0.15, l));
+      const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+      boxGeo.dispose();
+      const mat = new THREE.LineBasicMaterial({ color: colorHex });
+      mat.userData.ownedByCourse = true;
+      const line = new THREE.LineSegments(edgesGeo, mat);
+      line.position.set(x, y, z);
+      line.rotation.y = yaw;
+      debugHitboxGroup.add(line);
+      return line;
+    };
+
+    // Player cylinder/AABB
+    debugPlayerHitbox = addWireBox(
+      PLAYER_RADIUS * 2,
+      PLAYER_HEIGHT,
+      PLAYER_RADIUS * 2,
+      "#22d3ee",
+      player.x,
+      player.y + PLAYER_HEIGHT * 0.5,
+      player.z,
+      player.yaw,
+    );
+
+    // Enemies & Bosses
+    for (const en of enemyNodes) {
+      const mesh = addWireBox(
+        en.enemy.radius * 2,
+        en.enemy.height,
+        en.enemy.radius * 2,
+        en.enemy.isBoss ? "#facc15" : "#ff4fd8",
+        en.enemy.x,
+        en.enemy.y + en.enemy.height * 0.5,
+        en.enemy.z,
+        en.enemy.yaw || 0,
+      );
+      debugDynamicHitboxes.push({ kind: "enemy", node: en, mesh });
+    }
+
+    // Obstacles
+    for (const obs of currentCourse.obstacles || []) {
+      if (obs.kind === "spinner") {
+        const mesh = addWireBox(
+          (obs.armRadius || 4.0) * 2,
+          obs.barHeight || 0.75,
+          obs.armThickness || 0.75,
+          "#fb923c",
+          obs.x,
+          obs.y + 0.65,
+          obs.z,
+          0,
+        );
+        debugDynamicHitboxes.push({ kind: "spinner", obs, mesh });
+      } else if (obs.kind === "pendulum") {
+        const r = obs.hammerRadius || 1.1;
+        const mesh = addWireBox(r * 2, r * 2, r * 2, "#fb923c", obs.x, obs.y + 1.2, obs.z, obs.yaw || 0);
+        debugDynamicHitboxes.push({ kind: "pendulum", obs, mesh });
+      } else if (obs.kind === "piston") {
+        const mesh = addWireBox(
+          obs.width || 2.6,
+          obs.height || 2.4,
+          obs.length || 3.2,
+          "#f87171",
+          obs.x,
+          obs.y + (obs.height || 2.4) * 0.5,
+          obs.z,
+          obs.yaw || 0,
+        );
+        debugDynamicHitboxes.push({ kind: "piston", obs, mesh });
+      } else if (obs.kind === "spike_trap") {
+        addWireBox(obs.width || 7.2, obs.spikeHeight || 1.35, obs.length || 4.0, "#ef4444", obs.x, obs.y + 0.68, obs.z, obs.yaw || 0);
+      } else if (obs.kind === "laser_trap") {
+        const mesh = addWireBox(
+          obs.laserSpan || 14.0,
+          0.7,
+          0.7,
+          "#ef4444",
+          obs.x,
+          obs.y + (obs.laserHeight || 1.05),
+          obs.z,
+          obs.yaw || 0,
+        );
+        debugDynamicHitboxes.push({ kind: "laser_trap", obs, mesh });
+      } else if (obs.kind === "bumper") {
+        const r = obs.radius || 1.45;
+        addWireBox(r * 2, 2.0, r * 2, "#fb7185", obs.x, obs.y + 1.0, obs.z, 0);
+      } else if (obs.kind === "boost" || obs.kind === "jumppad") {
+        addWireBox(obs.width || 5.0, 0.6, obs.length || 4.2, "#34d399", obs.x, obs.y + 0.3, obs.z, obs.yaw || 0);
+      } else if (obs.kind === "dart_trap") {
+        addWireBox(obs.laserSpan || 18.0, 0.9, 1.0, "#84cc16", obs.x, obs.y + (obs.laserHeight || 0.95), obs.z, obs.yaw || 0);
+      } else if (obs.kind === "falling_icicle") {
+        const r = obs.radius || 1.45;
+        addWireBox(r * 2, obs.dropHeight || 8.6, r * 2, "#38bdf8", obs.x, obs.y + (obs.dropHeight || 8.6) * 0.5, obs.z, obs.yaw || 0);
+      } else if (obs.kind === "flame_jet") {
+        const r = obs.radius || 1.75;
+        addWireBox(r * 2, obs.height || 5.4, r * 2, "#f97316", obs.x, obs.y + (obs.height || 5.4) * 0.5, obs.z, obs.yaw || 0);
+      } else if (obs.kind === "crushing_slab") {
+        addWireBox(obs.width || 7.8, obs.height || 2.2, obs.length || 4.2, "#f59e0b", obs.x, obs.y + (obs.height || 2.2) * 0.5, obs.z, obs.yaw || 0);
+      }
+    }
+
+    // Solid & wall-jump walls
+    for (const wall of currentCourse.walls || []) {
+      addWireBox(
+        wall.width,
+        wall.height,
+        wall.length,
+        wall.wallJump ? "#38bdf8" : "#94a3b8",
+        wall.x,
+        wall.y + wall.height * 0.5,
+        wall.z,
+        wall.yaw || 0,
+      );
+    }
+
+    // Solid Crash-style corridor side walls
+    for (const sw of currentCourse.sideWalls || []) {
+      if (!sw.solid) continue;
+      addWireBox(
+        sw.width,
+        sw.height,
+        sw.length,
+        sw.kind === "curb" ? "#a3e635" : "#fbbf24",
+        sw.x,
+        sw.y + sw.height * 0.5,
+        sw.z,
+        sw.yaw || 0,
+      );
+    }
+
+    // Swingable vine grab hitboxes
+    for (const vn of vineNodes) {
+      const mesh = addWireBox(2.8, 2.8, 2.8, "#4ade80", vn.vine.pivotX, vn.vine.pivotY - vn.vine.length, vn.vine.pivotZ, vn.vine.yaw || 0);
+      debugDynamicHitboxes.push({ kind: "vine", node: vn, mesh });
+    }
+
+    // Finish Crown Trigger Zone
+    if (currentCourse.finish) {
+      const f = currentCourse.finish;
+      addWireBox(f.width || 22, 4.5, 6.0, "#facc15", f.x, f.y + 2.25, f.z, f.yaw || 0);
+    }
+  }
+
+  function updateDebugHitboxes() {
+    if (!debugShowHitboxes || !debugHitboxGroup.visible || !currentCourse) return;
+    if (debugPlayerHitbox) {
+      debugPlayerHitbox.position.set(player.x, player.y + PLAYER_HEIGHT * 0.5, player.z);
+      debugPlayerHitbox.rotation.y = player.yaw;
+    }
+    for (const item of debugDynamicHitboxes) {
+      if (item.kind === "enemy") {
+        if (defeatedEnemyIds.has(item.node.enemy.id)) {
+          item.mesh.visible = false;
+          continue;
+        }
+        item.mesh.visible = true;
+        const es = getEnemyStateAt(item.node.enemy, courseTime);
+        item.mesh.position.set(es.x, es.y + item.node.enemy.height * 0.5, es.z);
+        item.mesh.rotation.y = es.yaw;
+      } else if (item.kind === "spinner") {
+        item.mesh.rotation.y = -getSpinnerAngle(item.obs, courseTime);
+      } else if (item.kind === "pendulum") {
+        const hp = getPendulumHammerPos(item.obs, courseTime);
+        item.mesh.position.set(hp.x, hp.y, hp.z);
+      } else if (item.kind === "piston") {
+        const st = getPistonStateAt(item.obs, courseTime);
+        const { rx, rz } = forwardVec(item.obs.yaw || 0);
+        item.mesh.position.set(
+          item.obs.x + rx * st.headLat,
+          item.obs.y + (item.obs.height || 2.4) * 0.5,
+          item.obs.z + rz * st.headLat,
+        );
+      } else if (item.kind === "laser_trap") {
+        const st = getLaserTrapStateAt(item.obs, courseTime);
+        const { fx, fz } = forwardVec(item.obs.yaw || 0);
+        item.mesh.visible = st.active || st.telegraph;
+        item.mesh.position.set(
+          item.obs.x + fx * st.beamOffsetFwd,
+          item.obs.y + (item.obs.laserHeight || 1.05),
+          item.obs.z + fz * st.beamOffsetFwd,
+        );
+      } else if (item.kind === "vine") {
+        const tip = getVineTipPositionAt(item.node.vine, courseTime);
+        item.mesh.position.set(tip.x, tip.y, tip.z);
+      }
+    }
+  }
+
+  function loadCourseLevel(levelNum, worldOptions = null) {
     disposeGroupResources(courseGroup);
+    disposeGroupResources(debugHitboxGroup);
+    debugPlayerHitbox = null;
+    debugDynamicHitboxes = [];
     movingPlatformMeshes = [];
     crumblingPlatformNodes = [];
     seesawPlatformMeshes = [];
@@ -1946,6 +4008,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     pistonObjects = [];
     spikeTrapObjects = [];
     laserTrapObjects = [];
+    dartTrapObjects = [];
+    icicleTrapObjects = [];
+    flameJetObjects = [];
+    crushingSlabObjects = [];
     bumperObjects = [];
     enemyNodes = [];
     defeatedEnemyIds = new Set();
@@ -1958,23 +4024,34 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     boostPadObjects = [];
     jumpPadObjects = [];
     scenicPropBalloons = [];
+    scenicVines = [];
+    vineNodes = [];
+    sigPulseObjects = [];
+    jungleFireflies = null;
+    jungleFireflyData = [];
     finishLockBarrier = null;
     finishCrownMesh = null;
     finishArchSignMat = null;
 
     currentLevel = Math.max(1, Math.min(7, Math.trunc(levelNum || 1)));
-    currentCourse = buildRunnerCourse(currentLevel);
+    lastWorldOptions = worldOptions || null;
+    currentCourse = buildRunnerCourse(currentLevel, lastWorldOptions || undefined);
+    soundFX.setWorldMusicSlot(currentCourse.musicSlot || null);
 
     // Apply level sky, fog & water theme
     const { theme } = currentCourse;
     skyUniforms.uTopColor.value.set(theme.skyTop);
     skyUniforms.uHorizonColor.value.set(theme.skyHorizon);
-    scene.fog = new THREE.Fog(theme.fogColor, 68, 250);
+    scene.fog = new THREE.Fog(theme.fogColor, theme.fogNear ?? 68, theme.fogFar ?? 250);
     waterMat.color.set(theme.waterColor);
+
+    // Generate seamless procedural biome textures for walls, cliffs, curbs, decks & wood fences
+    const maxAniso = renderer.capabilities.getMaxAnisotropy?.() || 4;
+    const texPack = createBiomeTexturePack(currentCourse.worldId, theme, maxAniso, createOwnedMaterial);
 
     // Build platforms
     for (const p of currentCourse.platforms) {
-      const node = buildPlatformNode(p, theme);
+      const node = buildPlatformNode(p, theme, texPack);
       courseGroup.add(node);
       if (p.kind === "moving") {
         movingPlatformMeshes.push({ mesh: node, platform: p });
@@ -1991,7 +4068,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
 
     // Build wall-jump walls & tower dividers
     for (const wall of currentCourse.walls || []) {
-      courseGroup.add(buildWallNode(wall, theme));
+      courseGroup.add(buildWallNode(wall, theme, texPack));
     }
 
     // Build obstacles
@@ -2016,6 +4093,22 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         const ls = buildLaserTrapNode(obs);
         courseGroup.add(ls.grp);
         laserTrapObjects.push(ls);
+      } else if (obs.kind === "dart_trap") {
+        const dt = buildDartTrapNode(obs);
+        courseGroup.add(dt.grp);
+        dartTrapObjects.push(dt);
+      } else if (obs.kind === "falling_icicle") {
+        const ic = buildFallingIcicleNode(obs);
+        courseGroup.add(ic.grp);
+        icicleTrapObjects.push(ic);
+      } else if (obs.kind === "flame_jet") {
+        const fj = buildFlameJetNode(obs);
+        courseGroup.add(fj.grp);
+        flameJetObjects.push(fj);
+      } else if (obs.kind === "crushing_slab") {
+        const cs = buildCrushingSlabNode(obs);
+        courseGroup.add(cs.grp);
+        crushingSlabObjects.push(cs);
       } else if (obs.kind === "bumper") {
         const bm = buildBumperNode(obs, theme);
         courseGroup.add(bm.grp);
@@ -2031,9 +4124,9 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       }
     }
 
-    // Build Crash-style patrolling & charging enemies
+    // Build biome-specific Crash-style patrolling & charging enemies / animals
     for (const enemy of currentCourse.enemies || []) {
-      const en = buildEnemyNode(enemy, theme);
+      const en = buildEnemyNode(enemy, theme, currentCourse.worldId);
       courseGroup.add(en.grp);
       enemyNodes.push(en);
     }
@@ -2086,12 +4179,26 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     // Floating scenic islands & clouds
     courseGroup.add(buildScenicEnvironment(currentCourse));
 
+    // Crash Bandicoot-style textured canyon side walls, curbs, cliffs & bamboo palisades
+    courseGroup.add(buildCorridorSideWalls(currentCourse, theme, texPack));
+
     // Build 2D vertical climbing citadel backdrops
     for (const cz of currentCourse.climbZones || []) {
-      courseGroup.add(buildClimbBackdropNode(cz, theme));
+      courseGroup.add(buildClimbBackdropNode(cz, theme, texPack));
     }
 
+    // Build real playable swingable vines ("Lianen-Schlucht")
+    for (const vine of currentCourse.vines || []) {
+      const vn = buildSwingableVineNode(vine, texPack);
+      courseGroup.add(vn.grp);
+      vineNodes.push(vn);
+    }
+
+    // Build signature title-matching architectural set-pieces
+    courseGroup.add(buildLevelSignatureProps(currentCourse, theme, texPack));
+
     resetRunProgress();
+    rebuildDebugHitboxes();
     callbacks.onCourseLoaded?.(currentCourse);
   }
 
@@ -2347,6 +4454,9 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       staminaOvercharge: player.staminaOverchargeTimer > 0,
       sprinting: player.isSprinting,
       jumpsRemaining: player.jumpsRemaining,
+      fps: Math.round(debugFps),
+      worldId: currentCourse.worldId || null,
+      worldLevelId: currentCourse.worldLevelId || null,
     });
   }
 
@@ -2373,6 +4483,11 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     const code = e.code;
     keys.add(code);
 
+    if (debugFreeFly && code === "Space") {
+      e.preventDefault();
+      return;
+    }
+
     if (gameState === "playing") {
       if (code === "Space" || code === "KeyK") {
         e.preventDefault();
@@ -2396,7 +4511,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   };
 
   const onPointerDown = (e) => {
-    if (gameState !== "playing") return;
+    if (gameState !== "playing" && !debugFreeFly) return;
     if (camPointerId !== null) return;
     camPointerId = e.pointerId;
     draggingCam = true;
@@ -2405,11 +4520,16 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   };
 
   const onPointerMove = (e) => {
-    if (!draggingCam || e.pointerId !== camPointerId || gameState !== "playing") return;
+    if (!draggingCam || e.pointerId !== camPointerId || (gameState !== "playing" && !debugFreeFly)) return;
     const dx = e.clientX - lastPointerX;
     const dy = e.clientY - lastPointerY;
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
+    if (debugFreeFly) {
+      freeFlyCam.yaw = wrapAnglePi(freeFlyCam.yaw - dx * 0.0052);
+      freeFlyCam.pitch = Math.max(-1.42, Math.min(1.42, freeFlyCam.pitch - dy * 0.0046));
+      return;
+    }
     camOrbitYawOffset = wrapAnglePi(camOrbitYawOffset - dx * 0.0058);
     camOrbitPitchOffset = Math.max(-0.25, Math.min(0.45, camOrbitPitchOffset + dy * 0.0038));
   };
@@ -2535,7 +4655,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       en.grp.position.set(es.x, es.y, es.z);
       en.grp.rotation.set(0, es.yaw, 0);
       if (en.enemy.kind === "roller_golem") {
-        en.bodyPivot.position.y = 0.9;
+        const bScale = en.enemy.isBoss ? (en.enemy.bossScale || 1.72) : 1;
+        en.bodyPivot.position.y = 0.9 * bScale;
         en.bodyPivot.rotation.x -= dt * (es.charging ? 8.8 : 5.4);
         en.bodyPivot.rotation.z = 0;
       } else if (en.enemy.kind === "hopper_slime") {
@@ -2554,6 +4675,19 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     for (const pd of pendulumObjects) {
       const hp = getPendulumHammerPos(pd.obs, t);
       pd.swingPivot.rotation.z = hp.swingAngle;
+    }
+    for (const vn of vineNodes) {
+      const tip = getVineTipPositionAt(vn.vine, t);
+      vn.swingPivot.rotation.x = tip.angle;
+      const isActive = player.vineId === vn.vine.id;
+      vn.gripMat.emissiveIntensity = isActive ? 1.55 : 0.65 + Math.sin(t * 4.2 + vn.vine.phase) * 0.25;
+      vn.ring.scale.setScalar(isActive ? 1.24 : 1.0);
+    }
+    for (const sp of sigPulseObjects) {
+      if (sp.kind === "spin_y") {
+        sp.mesh.rotation.z = t * sp.speed;
+        sp.mesh.position.y = sp.baseY + Math.sin(t * 1.6) * 0.45;
+      }
     }
     for (const ps of pistonObjects) {
       const pState = getPistonStateAt(ps.obs, t);
@@ -2604,6 +4738,49 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         ls.coreMesh.visible = false;
         ls.emitterMat.emissiveIntensity = 0.2;
       }
+    }
+    for (const dt of dartTrapObjects) {
+      const st = getDartTrapStateAt(dt.obs, t);
+      dt.dartGrp.visible = st.active;
+      dt.dartGrp.position.x = st.dartLat;
+      dt.nozzleMat.emissiveIntensity = st.active ? 1.25 : st.telegraph ? 0.85 + Math.abs(Math.sin(t * 22)) * 0.55 : 0.2;
+    }
+    for (const ic of icicleTrapObjects) {
+      const st = getIcicleTrapStateAt(ic.obs, t);
+      ic.icicle.visible = st.state !== "shattered";
+      ic.icicle.position.set(st.shake, st.icicleY - ic.obs.y + 1.0, 0);
+      const regrowScale = st.state === "regrow" ? Math.max(0.15, 1 - st.dropFrac) : 1;
+      ic.icicle.scale.setScalar(regrowScale);
+      ic.ringMat.opacity = Math.max(0.12, st.warningAlpha * 0.85);
+      ic.ringMat.emissiveIntensity = 0.35 + st.warningAlpha * 1.1;
+    }
+    for (const fj of flameJetObjects) {
+      const st = getFlameJetStateAt(fj.obs, t);
+      if (st.state === "active") {
+        fj.outerFlame.visible = true;
+        fj.innerFlame.visible = true;
+        const flicker = 0.92 + Math.sin(t * 32 + (fj.obs.phase || 0)) * 0.14;
+        const sy = st.heightFrac * flicker;
+        fj.outerFlame.scale.set(flicker, sy, flicker);
+        fj.outerFlame.position.y = fj.maxH * 0.5 * sy;
+        fj.innerFlame.scale.set(flicker, sy, flicker);
+        fj.innerFlame.position.y = fj.maxH * 0.42 * sy;
+        fj.glowMat.emissiveIntensity = 1.4;
+      } else if (st.state === "telegraph") {
+        fj.outerFlame.visible = false;
+        fj.innerFlame.visible = false;
+        fj.glowMat.emissiveIntensity = 0.55 + st.glow * 0.95;
+      } else {
+        fj.outerFlame.visible = false;
+        fj.innerFlame.visible = false;
+        fj.glowMat.emissiveIntensity = 0.18;
+      }
+    }
+    for (const cs of crushingSlabObjects) {
+      const st = getCrushingSlabStateAt(cs.obs, t);
+      cs.slabGrp.position.set(st.shake, st.bottomY - cs.obs.y, 0);
+      cs.warnMat.opacity = Math.max(0.08, st.warningAlpha * 0.55);
+      cs.warnMat.emissiveIntensity = 0.2 + st.warningAlpha * 1.1;
     }
     if (player.shieldCharges > 0) {
       shieldAuraGroup.visible = true;
@@ -2675,6 +4852,25 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     }
     for (const b of scenicPropBalloons) {
       b.mesh.position.y = b.baseY + Math.sin(t * 0.8 + b.phase) * 0.45;
+    }
+    for (const v of scenicVines) {
+      v.mesh.rotation.z = Math.sin(t * 1.15 + v.phase) * 0.085;
+      v.mesh.rotation.x = Math.cos(t * 0.85 + v.phase) * 0.05;
+    }
+    if (jungleFireflies && jungleFireflyData.length > 0) {
+      for (let i = 0; i < jungleFireflyData.length; i++) {
+        const d = jungleFireflyData[i];
+        _ffDummy.position.set(
+          d.bx + Math.sin(t * 0.65 + d.phase) * d.amp,
+          d.by + Math.cos(t * 0.92 + d.phase * 1.3) * 0.65,
+          d.bz + Math.cos(t * 0.58 + d.phase) * d.amp,
+        );
+        const pulse = 0.65 + Math.abs(Math.sin(t * 2.4 + d.phase)) * 0.55;
+        _ffDummy.scale.setScalar(pulse);
+        _ffDummy.updateMatrix();
+        jungleFireflies.setMatrixAt(i, _ffDummy.matrix);
+      }
+      jungleFireflies.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -2749,7 +4945,17 @@ export function createRunnerEngine(canvas, callbacks = {}) {
 
     // Check if runner entered/exited a 2D Side-View Vertical Climb Zone (Dead Cells style!)
     const prevClimbZone = activeClimbZone;
-    activeClimbZone = getActiveClimbZone(currentCourse, player.x, player.y, player.z);
+    const rawClimbZone = getActiveClimbZone(currentCourse, player.x, player.y, player.z);
+    if (!rawClimbZone && prevClimbZone && !player.grounded) {
+      // Never snap from 2D side-view to 3D mid-air over a summit gap/abyss!
+      const pLocal = worldToLocalXZ(player.x, player.z, prevClimbZone.x, prevClimbZone.z, prevClimbZone.yaw);
+      const halfLPrev = prevClimbZone.length * 0.5;
+      const farPastExit = pLocal.lz < -halfLPrev - 12.0;
+      const fellWayBelow = player.y < prevClimbZone.yBase - 8.5;
+      activeClimbZone = farPastExit || fellWayBelow ? null : prevClimbZone;
+    } else {
+      activeClimbZone = rawClimbZone;
+    }
     const nextClimbId = activeClimbZone ? activeClimbZone.id : null;
     if (nextClimbId !== reportedClimbZoneId) {
       reportedClimbZoneId = nextClimbId;
@@ -2885,12 +5091,13 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       wishX = zFwd.fx * moveRight;
       wishZ = zFwd.fz * moveRight;
     }
-    const topSpeed =
+    const baseTopSpeed =
       player.boostTimer > 0
         ? BOOST_RUN_SPEED
         : canSprint
           ? SPRINT_RUN_SPEED
           : BASE_RUN_SPEED;
+    const topSpeed = baseTopSpeed * debugSpeedMultiplier;
 
     // Sample surface beneath player BEFORE integrating XZ + Y for ice traction, conveyor belts & seesaw drift
     const surfNow = sampleCourseSurfaceAt(
@@ -2929,6 +5136,113 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     if (player.jumpBufferTimer > 0) {
       player.jumpBufferTimer = Math.max(0, player.jumpBufferTimer - dt);
     }
+    if (player.vineCooldown > 0) {
+      player.vineCooldown = Math.max(0, player.vineCooldown - dt);
+    }
+    if (player.lastVineCooldown > 0) {
+      player.lastVineCooldown = Math.max(0, player.lastVineCooldown - dt);
+      if (player.lastVineCooldown <= 0) player.lastVineId = null;
+    }
+
+    // Playable jungle vine swinging ("Lianen-Schlucht")!
+    if (player.vineId && !isKnockedDown) {
+      const activeVineNode = vineNodes.find((item) => item.vine.id === player.vineId);
+      if (!activeVineNode) {
+        player.vineId = null;
+      } else {
+        const vine = activeVineNode.vine;
+        const tip = getVineTipPositionAt(vine, courseTime);
+        player.x = tip.x;
+        player.y = tip.y - 1.38;
+        player.z = tip.z;
+        player.vx = tip.vx;
+        player.vy = tip.vy;
+        player.vz = tip.vz;
+        player.yaw = vine.yaw || 0;
+        player.grounded = false;
+        player.standingPlatformId = null;
+        player.jumpsRemaining = 2;
+        player.coyoteTimer = 0;
+        if (player.jumpBufferTimer > 0) {
+          const { fx, fz, rx, rz } = forwardVec(vine.yaw || 0);
+          const launchFwd = 16.4;
+          const steerLat = moveRight * 5.2;
+          player.vx = fx * launchFwd + rx * steerLat;
+          player.vz = fz * launchFwd + rz * steerLat;
+          player.vy = 16.4;
+          player.lastVineId = vine.id;
+          player.lastVineCooldown = 0.48;
+          player.vineCooldown = 0.08;
+          player.vineId = null;
+          player.jumpBufferTimer = 0;
+          player.jumpsRemaining = 1;
+          player.flipTimer = 0.34;
+          player.squashY = 1.28;
+          player.squashXZ = 0.82;
+          spawnParticleBurst(tip.x, tip.y, tip.z, 12, "#4ade80", 5.2, 0.45, 0.9);
+          soundFX.playDoubleJump();
+        } else {
+          // Skip gravity & ground collision while holding the vine
+          updateDebugHitboxes();
+          const horizSpdVine = Math.hypot(player.vx, player.vz);
+          localRig.root.position.set(player.x, player.y, player.z);
+          localRig.root.scale.set(1, 1, 1);
+          localRig.root.rotation.x = tip.angle * 0.55;
+          localRig.applyPose({
+            dt,
+            t: courseTime,
+            yaw: player.yaw,
+            speed: horizSpdVine,
+            anim: "jump",
+            jumpY: 1.8,
+            waveTimer: 0,
+          });
+          hudBroadcastAccum += dt;
+          if (hudBroadcastAccum >= 0.08) {
+            hudBroadcastAccum = 0;
+            emitProgressUpdate();
+          }
+          return;
+        }
+      }
+    } else if (player.vineId && isKnockedDown) {
+      player.vineId = null;
+    }
+
+    // Auto-grab a swinging vine when jumping near its glowing tip
+    if (
+      !player.grounded &&
+      !player.vineId &&
+      !isKnockedDown &&
+      player.vineCooldown <= 0 &&
+      currentCourse.vines &&
+      currentCourse.vines.length > 0
+    ) {
+      const grabbed = findGrabbableVine(
+        currentCourse,
+        player.x,
+        player.y + 1.1,
+        player.z,
+        courseTime,
+        player.lastVineCooldown > 0 ? player.lastVineId : null,
+      );
+      if (grabbed) {
+        player.vineId = grabbed.vine.id;
+        player.x = grabbed.tip.x;
+        player.y = grabbed.tip.y - 1.38;
+        player.z = grabbed.tip.z;
+        player.grounded = false;
+        player.standingPlatformId = null;
+        player.jumpsRemaining = 2;
+        player.jumpBufferTimer = 0;
+        player.flipTimer = 0;
+        localRig.root.position.set(player.x, player.y, player.z);
+        spawnParticleBurst(grabbed.tip.x, grabbed.tip.y, grabbed.tip.z, 8, "#fde047", 3.6, 0.32, 0.8);
+        soundFX.playJump();
+        return;
+      }
+    }
+
     if (!isKnockedDown && player.jumpBufferTimer > 0) {
       if (player.coyoteTimer > 0) {
         player.vy = JUMP_VELOCITY;
@@ -2987,7 +5301,11 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     let remDy = (player.vy + carryVy) * dt;
     let remDz = (player.vz + carryVz) * dt;
     const totalDisp = Math.hypot(remDx, remDy, remDz);
-    const hasSolidBlocks = Boolean(activeClimbZone || (currentCourse.walls && currentCourse.walls.length > 0));
+    const hasSolidBlocks = Boolean(
+      activeClimbZone ||
+      (currentCourse.walls && currentCourse.walls.length > 0) ||
+      (currentCourse.sideWalls && currentCourse.sideWalls.length > 0),
+    );
     const moveSubsteps = hasSolidBlocks
       ? Math.max(1, Math.min(8, Math.ceil(totalDisp / 0.26)))
       : 1;
@@ -3454,7 +5772,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           player.vx += hit.knockVx * (BOOST_RUN_SPEED - proj);
           player.vz += hit.knockVz * (BOOST_RUN_SPEED - proj);
         }
-      } else if (hit.isHazard && player.hitCooldown <= 0) {
+      } else if (hit.isHazard && player.hitCooldown <= 0 && !debugInvulnerable) {
         if (player.shieldCharges > 0) {
           player.shieldCharges = Math.max(0, player.shieldCharges - 1);
           if (player.shieldCharges === 0) player.shieldTimer = 0;
@@ -3520,7 +5838,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         shakeTrauma = Math.max(shakeTrauma, 0.25);
         spawnParticleBurst(player.x, player.y + 0.2, player.z, 18, "#f4c44e", 6.8, 0.5, 1.05);
         soundFX.playEnemyStomp();
-      } else if (player.hitCooldown <= 0) {
+      } else if (player.hitCooldown <= 0 && !debugInvulnerable) {
         if (player.shieldCharges > 0) {
           player.shieldCharges = Math.max(0, player.shieldCharges - 1);
           if (player.shieldCharges === 0) player.shieldTimer = 0;
@@ -3680,6 +5998,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       anim,
       jumpY: player.grounded ? 0 : Math.max(0.1, player.y - player.groundY),
       waveTimer: player.waveTimer,
+      sprinting: Boolean(player.isSprinting),
     });
 
     hudBroadcastAccum += dt;
@@ -3924,10 +6243,46 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     }
   }
 
+  function stepFreeFlyCamera(dt) {
+    const turbo = keys.has("ShiftLeft") || keys.has("ShiftRight");
+    const flySpeed = turbo ? 46 : 24;
+
+    let fMove = 0;
+    let rMove = 0;
+    let uMove = 0;
+    if (keys.has("KeyW") || keys.has("ArrowUp")) fMove += 1;
+    if (keys.has("KeyS") || keys.has("ArrowDown")) fMove -= 1;
+    if (keys.has("KeyA") || keys.has("ArrowLeft")) rMove -= 1;
+    if (keys.has("KeyD") || keys.has("ArrowRight")) rMove += 1;
+    if (keys.has("Space") || keys.has("KeyE")) uMove += 1;
+    if (keys.has("KeyC") || keys.has("KeyQ")) uMove -= 1;
+
+    const fx = -Math.sin(freeFlyCam.yaw) * Math.cos(freeFlyCam.pitch);
+    const fy = Math.sin(freeFlyCam.pitch);
+    const fz = -Math.cos(freeFlyCam.yaw) * Math.cos(freeFlyCam.pitch);
+    const rx = Math.cos(freeFlyCam.yaw);
+    const rz = -Math.sin(freeFlyCam.yaw);
+
+    freeFlyCam.x += (fx * fMove + rx * rMove) * flySpeed * dt;
+    freeFlyCam.y += (fy * fMove + uMove) * flySpeed * dt;
+    freeFlyCam.z += (fz * fMove + rz * rMove) * flySpeed * dt;
+
+    camera.position.set(freeFlyCam.x, freeFlyCam.y, freeFlyCam.z);
+    camera.lookAt(freeFlyCam.x + fx * 12, freeFlyCam.y + fy * 12, freeFlyCam.z + fz * 12);
+    waterMesh.position.set(freeFlyCam.x, -10.8, freeFlyCam.z);
+    skyDome.position.set(freeFlyCam.x, 0, freeFlyCam.z);
+    sunLight.position.set(freeFlyCam.x + 22, freeFlyCam.y + 38, freeFlyCam.z + 18);
+    sunLight.target.position.set(freeFlyCam.x, freeFlyCam.y, freeFlyCam.z - 6);
+    sunLight.target.updateMatrixWorld();
+  }
+
   function frame(nowMs) {
     if (disposed) return;
     const rawDt = (nowMs - lastFrameMs) / 1000;
     lastFrameMs = nowMs;
+    if (rawDt > 0.0005 && rawDt < 0.5) {
+      debugFps = debugFps * 0.88 + (1 / rawDt) * 0.12;
+    }
     const simDt = Math.min(0.24, Math.max(0.001, rawDt));
     const visDt = Math.min(0.08, simDt);
     const nowSec = nowMs * 0.001;
@@ -3941,13 +6296,18 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       courseTime += visDt;
       stepCourseVisuals(courseTime, visDt);
     } else if (gameState === "playing") {
-      const subSteps = Math.max(1, Math.ceil(simDt / 0.025));
-      const subDt = simDt / subSteps;
-      for (let s = 0; s < subSteps; s++) {
-        stepGameplay(subDt, nowMs);
-        if (gameState !== "playing") break;
+      if (debugFreeFly) {
+        courseTime += visDt;
+        stepCourseVisuals(courseTime, visDt);
+      } else {
+        const subSteps = Math.max(1, Math.ceil(simDt / 0.025));
+        const subDt = simDt / subSteps;
+        for (let s = 0; s < subSteps; s++) {
+          stepGameplay(subDt, nowMs);
+          if (gameState !== "playing") break;
+        }
+        stepCourseVisuals(courseTime, visDt);
       }
-      stepCourseVisuals(courseTime, visDt);
     } else if (gameState === "math" && tntFocusCrateId) {
       // Keep live TNT crate sparks & 3D scene animating in background while top-right defusal card is open!
       courseTime += visDt;
@@ -3963,7 +6323,12 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       localLevel: currentLevel,
       interiorOrigin: { x: 0, y: 0, z: 0 },
     });
-    updateChaseCamera(visDt, nowSec);
+    if (debugFreeFly) {
+      stepFreeFlyCamera(visDt);
+    } else {
+      updateChaseCamera(visDt, nowSec);
+    }
+    updateDebugHitboxes();
 
     renderer.render(scene, camera);
     scheduleNextFrame(frame);
@@ -3973,8 +6338,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   scheduleNextFrame(frame);
 
   return {
-    loadLevel(levelNum) {
-      loadCourseLevel(levelNum);
+    loadLevel(levelNum, worldOptions = null) {
+      loadCourseLevel(levelNum, worldOptions);
     },
     restartRun() {
       resetRunProgress();
@@ -3982,8 +6347,13 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     setGameState(nextState) {
       const prev = gameState;
       gameState = nextState;
-      if (nextState === "playing" && (prev === "title" || prev === "gameover")) {
+      if (nextState === "playing" && (prev === "title" || prev === "gameover") && !debugFreeFly) {
         snapCameraBehindPlayer();
+      }
+      if (nextState === "playing") {
+        soundFX.startWorldMusic();
+      } else {
+        soundFX.stopWorldMusic();
       }
       if (nextState !== "playing") {
         keys.clear();
@@ -4031,6 +6401,16 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     triggerTntBlastLaunch(crateId, durationSec = 1.4) {
       tntFocusCrateId = null;
       const tc = tntCrateNodes.find((item) => item.crate.id === crateId);
+      if (debugInvulnerable) {
+        if (tc) {
+          tc.state = "cooldown";
+          tc.cooldownUntil = courseTime + 4.0;
+          tc.grp.visible = false;
+        }
+        soundFX.playShieldBlock();
+        emitProgressUpdate();
+        return;
+      }
       let blastDx = Math.sin(player.yaw || 0);
       let blastDz = Math.cos(player.yaw || 0);
       if (tc) {
@@ -4461,8 +6841,102 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       snapCameraBehindPlayer();
       return true;
     },
+    // Debug Mode Developer Controls
+    setDebugInvulnerable(enabled) {
+      debugInvulnerable = Boolean(enabled);
+    },
+    setDebugSpeedMultiplier(mult) {
+      const n = Number(mult);
+      debugSpeedMultiplier = Number.isFinite(n) ? Math.max(0.5, Math.min(3.0, n)) : 1.0;
+    },
+    setDebugCheckpointHere() {
+      checkpointPos = {
+        x: player.x,
+        y: player.y + 0.12,
+        z: player.z,
+        yaw: player.yaw || 0,
+      };
+      spawnParticleBurst(player.x, player.y + 0.8, player.z, 22, "#5ef28c", 6.8, 0.58, 1.1);
+      soundFX.playGateUnlock();
+      return { ...checkpointPos };
+    },
+    skipLevelDebug() {
+      if (!currentCourse) return false;
+      for (const gn of gateObjects) {
+        if (!gn.unlocked) {
+          gn.unlocked = true;
+          answeredTaskIds.add(gn.gate.taskId);
+          gn.barrierGroup.visible = false;
+          applyGateSignTexture(gn);
+        }
+      }
+      for (const cw of choiceWallNodes) {
+        cw.shattered = true;
+        for (const p of cw.panels) p.mesh.visible = false;
+      }
+      for (const wn of wordSwitchNodes) {
+        bridgeStepsByTask.set(wn.ws.taskId, wn.ws.correctOrder.length);
+        for (const bseg of bridgeSegmentNodes) {
+          if (bseg.taskId === wn.ws.taskId) bseg.mesh.visible = true;
+        }
+      }
+      masteryPendingCount = 0;
+      syncFinishBarrierVisuals();
+      finishReachedSent = true;
+      emitProgressUpdate();
+      callbacks.onReachFinish?.({
+        level: currentCourse.level,
+        elapsedSec: runElapsedSec,
+        starsCollected,
+        totalStars: starObjects.length,
+        bonusScore,
+        debugSkipped: true,
+      });
+      return true;
+    },
+    setDebugFreeFly(enabled) {
+      const next = Boolean(enabled);
+      if (next === debugFreeFly) return;
+      debugFreeFly = next;
+      if (debugFreeFly) {
+        camera.getWorldDirection(_ffDir);
+        freeFlyCam.x = camera.position.x;
+        freeFlyCam.y = camera.position.y;
+        freeFlyCam.z = camera.position.z;
+        freeFlyCam.yaw = Math.atan2(-_ffDir.x, -_ffDir.z);
+        freeFlyCam.pitch = Math.max(-1.42, Math.min(1.42, Math.asin(Math.max(-0.99, Math.min(0.99, _ffDir.y)))));
+      } else {
+        snapCameraBehindPlayer();
+      }
+    },
+    recenterFreeFly() {
+      if (!currentCourse) return;
+      const sp = currentCourse.spawn || { x: 0, y: 0, z: 0, yaw: 0 };
+      const yaw = sp.yaw || 0;
+      const backX = Math.sin(yaw) * 14;
+      const backZ = Math.cos(yaw) * 14;
+      freeFlyCam.x = sp.x + backX;
+      freeFlyCam.y = sp.y + 11.5;
+      freeFlyCam.z = sp.z + backZ;
+      freeFlyCam.yaw = yaw;
+      freeFlyCam.pitch = -0.34;
+    },
+    setDebugShowHitboxes(enabled) {
+      debugShowHitboxes = Boolean(enabled);
+      rebuildDebugHitboxes();
+    },
+    getDebugStats() {
+      return {
+        fps: Math.round(debugFps),
+        invulnerable: debugInvulnerable,
+        speedMultiplier: debugSpeedMultiplier,
+        freeFly: debugFreeFly,
+        showHitboxes: debugShowHitboxes,
+      };
+    },
     dispose() {
       disposed = true;
+      soundFX.stopWorldMusic();
       if (syncTimer) clearTimeout(syncTimer);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
@@ -4473,6 +6947,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
       disposeGroupResources(courseGroup);
+      disposeGroupResources(debugHitboxGroup);
       remoteMgr.dispose();
       localRig.dispose();
       envTex.dispose();
