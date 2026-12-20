@@ -128,6 +128,7 @@ export function createClassroomController({
   let copiedLinkTimer = null;
   let copiedLinkActive = false;
   let roomRefreshTimer = null;
+  let lastClassroomDialogHtml = "";
 
   // Scrub any legacy pre-upgrade session containing tokens in localStorage
   if (savedDraft && ("hostToken" in savedDraft || "studentToken" in savedDraft || "room" in savedDraft)) {
@@ -310,11 +311,12 @@ export function createClassroomController({
     });
   }
 
-  function renderClassroomDialog() {
+  function renderClassroomDialog(force = false) {
     if (!classroomDialogEl) return;
     const room = activeRoom;
     const joined = isJoinedPlayer();
     const hosting = isHostingRoom();
+    let nextHtml = "";
 
     if ((joined || hosting) && !showHostJoinAsPlayerForm) {
       const shareUrl = buildJoinShareUrl(room.code);
@@ -351,7 +353,7 @@ export function createClassroomController({
         qrSvgHtml = "";
       }
 
-      classroomDialogEl.innerHTML = `
+      nextHtml = `
         <div class="cl-shell">
           <div class="cl-header">
             <div>
@@ -498,6 +500,11 @@ export function createClassroomController({
           </div>
         </div>
       `;
+      if (!force && classroomDialogEl.innerHTML !== "" && nextHtml === lastClassroomDialogHtml) {
+        return;
+      }
+      lastClassroomDialogHtml = nextHtml;
+      classroomDialogEl.innerHTML = nextHtml;
       return;
     }
 
@@ -513,7 +520,7 @@ export function createClassroomController({
       `,
     ).join("");
 
-    classroomDialogEl.innerHTML = `
+    nextHtml = `
       <div class="cl-shell">
         <div class="cl-header">
           <div>
@@ -641,6 +648,11 @@ export function createClassroomController({
         }
       </div>
     `;
+    if (!force && classroomDialogEl.innerHTML !== "" && nextHtml === lastClassroomDialogHtml) {
+      return;
+    }
+    lastClassroomDialogHtml = nextHtml;
+    classroomDialogEl.innerHTML = nextHtml;
   }
 
   function renderGrammarDialog() {
@@ -1297,11 +1309,13 @@ export function createClassroomController({
     }
   }
 
-  function openClassroomDialog(initialTab = "join", prefillCode = "") {
+  function openClassroomDialog(initialTab = "join", prefillCode = "", opts = {}) {
     if (prefillCode) joinCodeDraft = normalizeCode(prefillCode);
-    showHostJoinAsPlayerForm = false;
+    showHostJoinAsPlayerForm = Boolean(opts.showJoinForm);
     classroomTab = initialTab;
-    classroomError = "";
+    if (!opts.preserveError) {
+      classroomError = "";
+    }
     renderClassroomDialog();
     if (!classroomDialogEl.open) {
       classroomDialogEl.showModal();
@@ -1457,20 +1471,46 @@ export function createClassroomController({
         if (target) setTimeout(() => onFocusStation?.(target.id), 450);
         return stations;
       }
-      // Validate room exists and open iPad Join dialog cleanly prefilled
-      const found = await refreshRoomFromServer(cleanUrlCode);
-      activeRole = null;
-      hasHostCapability = false;
-      activeRoom = null;
-      activeStudent = null;
-      hostToken = null;
-      studentToken = null;
-      emitSessionChange(false);
-      if (found) {
+      if (isHostingRoom() && activeRoom?.code === cleanUrlCode) {
+        emitSessionChange(true);
         openClassroomDialog("join", cleanUrlCode);
+        return stations;
+      }
+      // Read-only check so ?join=CODE never overwrites or destroys an active Teacher Host session
+      let found = false;
+      try {
+        const res = await fetch(`/api/classroom/${encodeURIComponent(cleanUrlCode)}`, {
+          credentials: "same-origin",
+        });
+        if (res.ok) {
+          const data = await res.json();
+          found = Boolean(data?.ok && data.room);
+          if (found && Array.isArray(data.stations) && data.stations.length) {
+            stations = data.stations;
+          }
+        }
+      } catch {
+        found = false;
+      }
+      const hadActiveHost = isHostingRoom();
+      const hadActiveSession = hadActiveHost || isJoinedPlayer();
+      if (!hadActiveSession) {
+        activeRole = null;
+        hasHostCapability = false;
+        activeRoom = null;
+        activeStudent = null;
+        hostToken = null;
+        studentToken = null;
+      }
+      emitSessionChange(hadActiveSession);
+      if (found) {
+        openClassroomDialog("join", cleanUrlCode, { showJoinForm: hadActiveHost });
       } else {
         classroomError = t("clCodeNotFound", { code: cleanUrlCode });
-        openClassroomDialog("join", cleanUrlCode);
+        openClassroomDialog("join", cleanUrlCode, {
+          preserveError: true,
+          showJoinForm: hadActiveHost,
+        });
       }
       return stations;
     }
@@ -1500,6 +1540,21 @@ export function createClassroomController({
 
   classroomDialogEl?.addEventListener("click", (e) => {
     const target = e.target;
+    if (target === classroomDialogEl) {
+      const shell = classroomDialogEl.querySelector(".cl-shell");
+      if (shell) {
+        const rect = shell.getBoundingClientRect();
+        const outside =
+          e.clientX < rect.left ||
+          e.clientX > rect.right ||
+          e.clientY < rect.top ||
+          e.clientY > rect.bottom;
+        if (outside) classroomDialogEl.close();
+      } else {
+        classroomDialogEl.close();
+      }
+      return;
+    }
     if (!(target instanceof Element)) return;
 
     const langBtn = target.closest("[data-lang-set]");
@@ -1527,15 +1582,42 @@ export function createClassroomController({
     }
     if (target.closest("[data-cl-copy-link]") && activeRoom?.code) {
       const url = buildJoinShareUrl(activeRoom.code);
-      navigator.clipboard?.writeText?.(url).catch(() => {});
-      copiedLinkActive = true;
-      renderClassroomDialog();
-      if (copiedLinkTimer) clearTimeout(copiedLinkTimer);
-      copiedLinkTimer = setTimeout(() => {
+      const roomCode = activeRoom.code;
+      const showCopiedOk = () => {
+        copiedLinkActive = true;
+        renderClassroomDialog(true);
+        if (copiedLinkTimer) clearTimeout(copiedLinkTimer);
+        copiedLinkTimer = setTimeout(() => {
+          copiedLinkActive = false;
+          if (classroomDialogEl.open) renderClassroomDialog(true);
+        }, 2200);
+        onShowToast?.(t("clCopiedToast", { code: roomCode }));
+      };
+      const showCopyFallback = () => {
         copiedLinkActive = false;
-        if (classroomDialogEl.open) renderClassroomDialog();
-      }, 2200);
-      onShowToast?.(t("clCopiedToast", { code: activeRoom.code }));
+        const shareUrlEl = classroomDialogEl.querySelector(".cl-share-url");
+        if (shareUrlEl) {
+          try {
+            const range = document.createRange();
+            range.selectNodeContents(shareUrlEl);
+            const sel = window.getSelection?.();
+            sel?.removeAllRanges();
+            sel?.addRange(range);
+          } catch {
+            // ignore selection restrictions
+          }
+        }
+        const fallbackMsg =
+          t("clLinkCopied") === "Link Copied!"
+            ? "Could not auto-copy — please copy the link below manually."
+            : "Link konnte nicht kopiert werden — bitte unten manuell kopieren.";
+        onShowToast?.(fallbackMsg);
+      };
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(url).then(showCopiedOk, showCopyFallback);
+      } else {
+        showCopyFallback();
+      }
       return;
     }
     if (target.closest("[data-cl-toggle-slap]")) {

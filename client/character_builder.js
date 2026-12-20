@@ -196,73 +196,80 @@ export function createCharacterBuilderController({
     }
   }
 
+  let openSnapshot = null;
+  let savedOnClose = false;
+
   function ensurePreviewStage() {
-    if (scene || !canvasEl) return;
+    if (!canvasEl) return;
 
-    scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(38, 1, 0.1, 30);
+    if (!scene) {
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(38, 1, 0.1, 30);
 
-    const hemi = new THREE.HemisphereLight(0xf3f9ff, 0x86c864, 1.35);
-    scene.add(hemi);
+      const hemi = new THREE.HemisphereLight(0xf3f9ff, 0x86c864, 1.35);
+      scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff4de, 2.05);
-    keyLight.position.set(3.4, 5.6, 4.4);
-    scene.add(keyLight);
+      const keyLight = new THREE.DirectionalLight(0xfff4de, 2.05);
+      keyLight.position.set(3.4, 5.6, 4.4);
+      scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xd9eeff, 0.65);
-    fillLight.position.set(-3.6, 2.6, 2.8);
-    scene.add(fillLight);
+      const fillLight = new THREE.DirectionalLight(0xd9eeff, 0.65);
+      fillLight.position.set(-3.6, 2.6, 2.8);
+      scene.add(fillLight);
 
-    const rimLight = new THREE.DirectionalLight(0xffe5bd, 0.55);
-    rimLight.position.set(-1.8, 3.8, -4.2);
-    scene.add(rimLight);
+      const rimLight = new THREE.DirectionalLight(0xffe5bd, 0.55);
+      rimLight.position.set(-1.8, 3.8, -4.2);
+      scene.add(rimLight);
 
-    // Subtle meadow pedestal disc + soft shadow disc
-    pedestalGeo = new THREE.CylinderGeometry(0.76, 0.82, 0.09, 32);
-    pedestalMat = new THREE.MeshStandardMaterial({
-      color: "#89cb67",
-      roughness: 0.85,
-      metalness: 0.02,
-    });
-    const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
-    pedestal.position.y = -0.046;
-    scene.add(pedestal);
-
-    shadowTex = createPedestalShadowTexture();
-    shadowGeo = new THREE.PlaneGeometry(1.18, 1.18);
-    shadowMat = new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      depthWrite: false,
-    });
-    const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
-    shadowDisc.rotation.x = -Math.PI * 0.5;
-    shadowDisc.position.y = 0.003;
-    scene.add(shadowDisc);
-
-    previewRig = buildCharacterAvatarRig(draft, {
-      isLocalPlayer: false,
-      scale: 0.145,
-      castShadow: false,
-    });
-    scene.add(previewRig.root);
-
-    try {
-      renderer = new THREE.WebGLRenderer({
-        canvas: canvasEl,
-        alpha: true,
-        antialias: true,
-        powerPreference: "high-performance",
+      // Subtle meadow pedestal disc + soft shadow disc
+      pedestalGeo = new THREE.CylinderGeometry(0.76, 0.82, 0.09, 32);
+      pedestalMat = new THREE.MeshStandardMaterial({
+        color: "#89cb67",
+        roughness: 0.85,
+        metalness: 0.02,
       });
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.04;
-      renderer.setClearColor(0x000000, 0);
-    } catch {
-      renderer = null;
+      const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
+      pedestal.position.y = -0.046;
+      scene.add(pedestal);
+
+      shadowTex = createPedestalShadowTexture();
+      shadowGeo = new THREE.PlaneGeometry(1.18, 1.18);
+      shadowMat = new THREE.MeshBasicMaterial({
+        map: shadowTex,
+        transparent: true,
+        depthWrite: false,
+      });
+      const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
+      shadowDisc.rotation.x = -Math.PI * 0.5;
+      shadowDisc.position.y = 0.003;
+      scene.add(shadowDisc);
+
+      previewRig = buildCharacterAvatarRig(draft, {
+        isLocalPlayer: false,
+        scale: 0.145,
+        castShadow: false,
+      });
+      scene.add(previewRig.root);
     }
 
-    if (typeof ResizeObserver !== "undefined" && stageEl) {
+    if (!renderer) {
+      try {
+        renderer = new THREE.WebGLRenderer({
+          canvas: canvasEl,
+          alpha: true,
+          antialias: true,
+          powerPreference: "high-performance",
+        });
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.04;
+        renderer.setClearColor(0x000000, 0);
+      } catch {
+        renderer = null;
+      }
+    }
+
+    if (!resizeObserver && typeof ResizeObserver !== "undefined" && stageEl) {
       resizeObserver = new ResizeObserver(() => {
         if (dialogEl.open) syncCanvasSize();
       });
@@ -658,9 +665,29 @@ export function createCharacterBuilderController({
     triggerCheerReaction("wave");
   });
 
+  function cleanupOnClose() {
+    stopPreviewLoop();
+    if (renderer) {
+      renderer.dispose();
+      renderer = null;
+    }
+    if (openSnapshot && !savedOnClose) {
+      const revertTo = sanitizeAppearance(openSnapshot);
+      openSnapshot = null;
+      draft = revertTo;
+      nameInputEl.value = draft.name;
+      if (previewRig) previewRig.setAppearance(draft);
+      onChange?.({ ...draft });
+    } else {
+      openSnapshot = null;
+    }
+    savedOnClose = false;
+  }
+
   function commitSave() {
     draft = sanitizeAppearance({ ...draft, name: nameInputEl.value });
     const saved = saveAppearance(draft);
+    savedOnClose = true;
     onSave?.({ ...saved });
     close();
   }
@@ -668,7 +695,7 @@ export function createCharacterBuilderController({
   saveBtnEl.addEventListener("click", commitSave);
 
   dialogEl.addEventListener("close", () => {
-    stopPreviewLoop();
+    cleanupOnClose();
   });
 
   // ---------------- Public Controller API ----------------
@@ -679,6 +706,8 @@ export function createCharacterBuilderController({
     } else {
       draft = loadSavedAppearance();
     }
+    openSnapshot = { ...draft };
+    savedOnClose = false;
     nameInputEl.value = draft.name;
     previewYaw = -0.32;
     goalPreviewYaw = -0.32;
@@ -705,7 +734,6 @@ export function createCharacterBuilderController({
   }
 
   function close() {
-    stopPreviewLoop();
     if (dialogEl.open) {
       if (typeof dialogEl.close === "function") {
         dialogEl.close();
@@ -713,6 +741,7 @@ export function createCharacterBuilderController({
         dialogEl.removeAttribute("open");
       }
     }
+    cleanupOnClose();
   }
 
   function isOpen() {

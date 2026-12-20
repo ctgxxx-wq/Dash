@@ -503,7 +503,8 @@ function sculptTorsoVox(a) {
       {
         const [x0, x1] = bx(5, 8);
         v.box(x0, 5, -4, x1, 10, -3, acc);
-        v.box(x0, 3, -4, x1 - dir, 5, -3, featherInner);
+        const [ix0, ix1] = bx(5, 7);
+        v.box(ix0, 3, -4, ix1, 5, -3, featherInner);
       }
       {
         const [x0, x1] = bx(8, 10);
@@ -1000,7 +1001,7 @@ function disposeObjectTree(obj) {
  * wheeliePivot is anchored at the rear axle so negative rotation.x lifts the
  * front wheel cleanly off the ground while keeping the rear tire planted.
  */
-function buildSetsnaSupermotoRig() {
+function buildSetsnaSupermotoRig(castShadow = true) {
   const wheelR = 0.34;
   const rearZ = -0.68;
   const frontZ = 0.72;
@@ -1074,7 +1075,7 @@ function buildSetsnaSupermotoRig() {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     mesh.position.set(x, y, z);
     if (rx || ry || rz) mesh.rotation.set(rx, ry, rz);
-    mesh.castShadow = cast;
+    mesh.castShadow = Boolean(castShadow && cast);
     mesh.receiveShadow = true;
     parent.add(mesh);
     return mesh;
@@ -1083,13 +1084,13 @@ function buildSetsnaSupermotoRig() {
   function makeWheel(zPos, tireTube = 0.085, isFront = false) {
     const wGroup = new THREE.Group();
     wGroup.position.set(0, wheelR, zPos);
-    wGroup.castShadow = true;
+    wGroup.castShadow = Boolean(castShadow);
 
     // Thick black supermoto tire (torus oriented in YZ plane -> rotateY PI/2)
     const tireGeo = new THREE.TorusGeometry(wheelR - tireTube * 0.78, tireTube, 10, 22);
     const tire = new THREE.Mesh(tireGeo, mTire);
     tire.rotation.y = Math.PI / 2;
-    tire.castShadow = true;
+    tire.castShadow = Boolean(castShadow);
     wGroup.add(tire);
 
     // Vivid orange-red anodized inner rim
@@ -1203,7 +1204,7 @@ function buildSetsnaSupermotoRig() {
   const muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.068, 0.48, 10), mEngine);
   muffler.rotation.x = Math.PI / 2 + 0.28;
   muffler.position.set(0.175, 0.66, -0.53);
-  muffler.castShadow = true;
+  muffler.castShadow = Boolean(castShadow);
   bike.add(muffler);
   const exhaustTip = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.08, 10), mChrome);
   exhaustTip.rotation.x = Math.PI / 2 + 0.28;
@@ -1364,6 +1365,7 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
 
   let setsnaRig = null;
   let motoWheelAngle = 0;
+  let frontWheelAngle = 0;
   let smoothWheelieRx = 0;
   let smoothMotoRoll = 0;
 
@@ -1428,7 +1430,7 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
     bodyPivot.visible = !useSetsna;
     if (useSetsna) {
       if (!setsnaRig) {
-        setsnaRig = buildSetsnaSupermotoRig();
+        setsnaRig = buildSetsnaSupermotoRig(castShadow);
         root.add(setsnaRig.container);
       }
       setsnaRig.container.visible = true;
@@ -1493,9 +1495,11 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
       const doWheelie = !isTumbleMoto && (Boolean(sprinting) || (anim === "run" && rawSpd > 10.5)) && rawSpd > 1.0;
 
       // Spin both wheels realistically with ground speed (front keeps spinning slightly while airborne in wheelie!)
-      motoWheelAngle += (rawSpd / 0.34) * safeDt;
+      const wheelOmega = (rawSpd / 0.34) * safeDt;
+      motoWheelAngle += wheelOmega;
+      frontWheelAngle += wheelOmega * (doWheelie ? 0.62 : 1.0);
       setsnaRig.rearWheel.rotation.x = motoWheelAngle;
-      setsnaRig.frontWheel.rotation.x = motoWheelAngle * (doWheelie ? 0.62 : 1.0);
+      setsnaRig.frontWheel.rotation.x = frontWheelAngle;
 
       // Wheelie pitch around rear axle (negative rotation.x lifts +Z front wheel UP!)
       const throttleWobble = doWheelie ? Math.sin(t * 9.5) * 0.028 : 0;
@@ -1903,7 +1907,7 @@ export class RemotePlayerManager {
       const rig = buildCharacterAvatarRig(cleanApp, {
         isLocalPlayer: false,
         scale,
-        castShadow: true,
+        castShadow: this.options.castShadow ?? true,
       });
 
       const nameplate = createNameplateSprite(cleanName, peerLevel);
@@ -1957,7 +1961,27 @@ export class RemotePlayerManager {
       typeof peerData.name === "string" ||
       typeof peerData.level === "number"
     ) {
-      this.updatePeerProfile(id, cleanName, cleanApp, peerLevel);
+      const mergedName =
+        typeof peerData.name === "string"
+          ? sanitizeName(peerData.name)
+          : peerData.appearance?.name
+            ? sanitizeName(peerData.appearance.name)
+            : peer.name;
+      const mergedApp = peerData.appearance
+        ? sanitizeAppearance({
+            ...peer.appearance,
+            ...peerData.appearance,
+            name: mergedName,
+          })
+        : sanitizeAppearance({
+            ...peer.appearance,
+            name: mergedName,
+          });
+      const mergedLevel =
+        typeof peerData.level === "number" && Number.isFinite(peerData.level)
+          ? Math.trunc(peerData.level)
+          : peer.level;
+      this.updatePeerProfile(id, mergedName, mergedApp, mergedLevel);
     }
     this.updatePeerPose(peerData);
     return peer;

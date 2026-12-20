@@ -43,7 +43,7 @@ function buildPlausibleOptions(correct: number): number[] {
 }
 
 export function generateMathQuizQuestion(level = 1): MathQuizQuestion {
-  const lvl = Math.max(1, Math.min(6, Math.trunc(level || 1)));
+  const lvl = Math.max(1, Math.min(7, Math.trunc(level || 1)));
   const roll = Math.random();
   let prompt = "";
   let correctAnswer = 0;
@@ -97,14 +97,31 @@ export function generateMathQuizQuestion(level = 1): MathQuizQuestion {
       hint = "Add tens + ones mentally.";
       hintDe = "Rechne Zehner plus Zehner und Einer plus Einer.";
     }
-  } else {
+  } else if (lvl <= 6) {
     if (roll < 0.4) {
       const a = randInt(7, 15);
       const b = randInt(6, 9);
       correctAnswer = a * b;
       prompt = `${a} × ${b} = ?`;
-      hint = `Try (${Math.floor(a / 10) * 10} × ${b}) + (${a % 10} × ${b}).`;
-      hintDe = `Rechne (${Math.floor(a / 10) * 10} × ${b}) + (${a % 10} × ${b}).`;
+      if (a > 10) {
+        const tens = Math.floor(a / 10) * 10;
+        const ones = a % 10;
+        hint = `Try (${tens} × ${b}) + (${ones} × ${b}).`;
+        hintDe = `Rechne (${tens} × ${b}) + (${ones} × ${b}).`;
+      } else if (a === 10) {
+        hint = `Multiply by 10: append a 0 to ${b}.`;
+        hintDe = `Mal 10 rechnen: einfach eine 0 an ${b} anhängen.`;
+      } else if (a === 9) {
+        hint = `Try (10 × ${b}) − ${b}.`;
+        hintDe = `Rechne (10 × ${b}) − ${b}.`;
+      } else if (a === 8) {
+        hint = `Try (10 × ${b}) − (2 × ${b}).`;
+        hintDe = `Rechne (10 × ${b}) − (2 × ${b}).`;
+      } else {
+        const rem = a - 5;
+        hint = `Try (5 × ${b}) + (${rem} × ${b}).`;
+        hintDe = `Rechne (5 × ${b}) + (${rem} × ${b}).`;
+      }
     } else if (roll < 0.7) {
       const b = randInt(4, 12);
       const q = randInt(6, 14);
@@ -117,6 +134,33 @@ export function generateMathQuizQuestion(level = 1): MathQuizQuestion {
       const a = randInt(4, 9);
       const b = randInt(3, 8);
       const c = randInt(5, 19);
+      correctAnswer = a * b + c;
+      prompt = `(${a} × ${b}) + ${c} = ?`;
+      hint = "Multiply first, then add!";
+      hintDe = "Punkt- vor Strichrechnung: erst multiplizieren, dann addieren!";
+    }
+  } else {
+    if (roll < 0.35) {
+      const a = randInt(12, 19);
+      const b = randInt(6, 9);
+      const tens = Math.floor(a / 10) * 10;
+      const ones = a % 10;
+      correctAnswer = a * b;
+      prompt = `${a} × ${b} = ?`;
+      hint = `Try (${tens} × ${b}) + (${ones} × ${b}).`;
+      hintDe = `Rechne (${tens} × ${b}) + (${ones} × ${b}).`;
+    } else if (roll < 0.68) {
+      const b = randInt(6, 12);
+      const q = randInt(9, 16);
+      const a = b * q;
+      correctAnswer = q;
+      prompt = `${a} ÷ ${b} = ?`;
+      hint = `Think: ${b} × 10 = ${b * 10}, then adjust to ${a}.`;
+      hintDe = `Überlege: ${b} × 10 = ${b * 10}, dann bis ${a} anpassen.`;
+    } else {
+      const a = randInt(6, 12);
+      const b = randInt(4, 9);
+      const c = randInt(7, 25);
       correctAnswer = a * b + c;
       prompt = `(${a} × ${b}) + ${c} = ?`;
       hint = "Multiply first, then add!";

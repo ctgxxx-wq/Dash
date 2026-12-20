@@ -17,6 +17,7 @@ export interface GrammarTaskWordOrder {
   promptHint: string;
   tiles: string[];
   correctOrder: string[];
+  acceptedOrders?: string[][];
   explanation: string;
 }
 
@@ -112,11 +113,11 @@ export const GERMAN_GRAMMAR_STATIONS: GrammarStationSpec[] = [
       {
         id: "l1-t3",
         kind: "choice",
-        promptDe: "___ Buch liegt auf dem großen Tisch.",
-        promptHint: "Buch is neuter (n.).",
+        promptDe: "___ Buch liegt auf dem großen Tisch. (bestimmter Artikel)",
+        promptHint: "Buch is neuter (n.) — choose the definite article (the).",
         options: ["Der", "Die", "Das", "Ein"],
         correctAnswer: "Das",
-        explanation: "Das Buch is neuter singular -> Das.",
+        explanation: "Das Buch is neuter singular -> Das (definite article).",
       },
       {
         id: "l1-t4",
@@ -491,6 +492,7 @@ export const GERMAN_GRAMMAR_STATIONS: GrammarStationSpec[] = [
         promptHint: "Subjekt + dankt + Dativobjekt + Art.",
         tiles: ["dem", "Der", "Trainer", "Sportler", "dankt", "freundlich."],
         correctOrder: ["Der", "Sportler", "dankt", "dem", "Trainer", "freundlich."],
+        acceptedOrders: [["Der", "Trainer", "dankt", "dem", "Sportler", "freundlich."]],
         explanation: "'danken' requires a dative object -> Der Sportler dankt dem Trainer freundlich.",
       },
     ],
@@ -595,6 +597,7 @@ export const GERMAN_GRAMMAR_STATIONS: GrammarStationSpec[] = [
         promptHint: "Subjekt + Hilfsverb (Pos. 2) + ... + Partizip II (Ende).",
         tiles: ["ein", "gesungen.", "haben", "Wir", "Lied", "zusammen"],
         correctOrder: ["Wir", "haben", "zusammen", "ein", "Lied", "gesungen."],
+        acceptedOrders: [["Wir", "haben", "ein", "Lied", "zusammen", "gesungen."]],
         explanation: "In Perfekt, the auxiliary verb sits in position 2 ('haben') and Partizip II goes at the very end ('gesungen.').",
       },
     ],
@@ -632,11 +635,11 @@ export const GERMAN_GRAMMAR_STATIONS: GrammarStationSpec[] = [
       {
         id: "l6-t3",
         kind: "choice",
-        promptDe: "___ die Sonne scheint, springen alle Kinder in den Pool.",
-        promptHint: "Bedingung / Zeit -> 'whenever / if'",
+        promptDe: "___ die Sonne scheint, springen alle Kinder in den Pool. (Zeit/Bedingung)",
+        promptHint: "Bedingung / Zeit ('whenever / if' — nicht Grund!)",
         options: ["Wenn", "Weil", "Dass", "Denn"],
         correctAnswer: "Wenn",
-        explanation: "'Wenn' introduces a condition ('when / whenever').",
+        explanation: "'Wenn' introduces a condition or time clause ('when / whenever'), not a reason.",
       },
       {
         id: "l6-t4",
@@ -699,6 +702,7 @@ export const GERMAN_GRAMMAR_STATIONS: GrammarStationSpec[] = [
         promptHint: "dass + Subjekt + Objekt/Adjektiv + konjugiertes Verb.",
         tiles: ["Team", "dass", "heute", "unser", "stark", "spielt."],
         correctOrder: ["dass", "unser", "Team", "heute", "stark", "spielt."],
+        acceptedOrders: [["dass", "heute", "unser", "Team", "stark", "spielt."]],
         explanation: "After 'dass', the conjugated verb ('spielt.') moves to the end of the clause.",
       },
     ],
@@ -977,7 +981,7 @@ export const VOCAB_ORBS_BY_LEVEL: Record<number, VocabOrbSpec[]> = {
 const TASK_DE_META: Record<string, { hintDe: string; explanationDe: string }> = {
   "l1-t1": { hintDe: "‚Hund‘ ist maskulin (m.).", explanationDe: "‚Der Hund‘ ist maskulin Singular im Nominativ → Der." },
   "l1-t2": { hintDe: "‚Katze‘ ist feminin (f.).", explanationDe: "‚Die Katze‘ ist feminin Singular im Nominativ → Die." },
-  "l1-t3": { hintDe: "‚Buch‘ ist neutral (n.).", explanationDe: "‚Das Buch‘ ist neutral Singular → Das." },
+  "l1-t3": { hintDe: "‚Buch‘ ist neutral (n.) — bestimmter Artikel gesucht.", explanationDe: "‚Das Buch‘ ist neutral Singular → Das (bestimmter Artikel)." },
   "l1-t4": { hintDe: "‚Kinder‘ steht im Plural (Pl.).", explanationDe: "Im Nominativ Plural haben alle Nomen den Artikel ‚die‘ → Die Kinder." },
   "l1-t5": { hintDe: "Personen auf -er sind meistens maskulin.", explanationDe: "‚Der Lehrer‘ ist maskulin Singular → Der." },
   "l1-t6": { hintDe: "‚Sonne‘ endet auf -e und ist feminin (f.).", explanationDe: "‚Die Sonne‘ ist feminin Singular → Die." },
@@ -1032,7 +1036,7 @@ const TASK_DE_META: Record<string, { hintDe: string; explanationDe: string }> = 
 
   "l6-t1": { hintDe: "Grund angeben → kausale Konjunktion mit Verb am Ende.", explanationDe: "‚weil‘ nennt einen Grund und schickt das konjugierte Verb ans Ende → weil ich ... möchte." },
   "l6-t2": { hintDe: "Im ‚dass‘-Satz steht das konjugierte Verb ganz am Ende.", explanationDe: "Für ‚wir‘ braucht man -en → dass wir heute das Finale schaffen." },
-  "l6-t3": { hintDe: "Bedingung / Zeit → ‚wenn‘.", explanationDe: "‚Wenn‘ leitet einen Bedingungs- oder Zeitsatz ein." },
+  "l6-t3": { hintDe: "Bedingung / Zeit → ‚wenn‘ (nicht Grund!).", explanationDe: "‚Wenn‘ leitet einen Bedingungs- oder Zeitsatz ein (nicht einen Grund wie ‚weil‘)." },
   "l6-t4": { hintDe: "Indirekte Aussage nach ‚wissen‘.", explanationDe: "‚dass‘ leitet eine Aussage ein → Leo weiß, dass ..." },
   "l6-t5": { hintDe: "Grund mit Verb am Satzende (‚regnet‘ steht hinten!).", explanationDe: "Weil ‚regnet‘ am Ende steht, braucht man ‚weil‘ (nicht ‚denn‘)." },
   "l6-t6": { hintDe: "Bedingung mit Verb am Ende des Nebensatzes.", explanationDe: "‚Wenn du willst‘ bedeutet ‚Falls du willst‘ — ‚willst‘ rückt ans Ende!" },
@@ -1138,10 +1142,13 @@ export function evaluateTaskAnswer(
         .split(" ")
         .filter(Boolean);
   const expectedSentence = task.correctOrder.join(" ");
-  const submittedSentence = submittedTokens.join(" ");
+  const submittedLower = submittedTokens.join(" ").toLowerCase();
+  const isAccepted =
+    submittedLower === expectedSentence.toLowerCase() ||
+    (task.acceptedOrders || []).some((order) => order.join(" ").toLowerCase() === submittedLower);
   return {
     ok: true,
-    correct: submittedSentence.toLowerCase() === expectedSentence.toLowerCase(),
+    correct: isAccepted,
     explanation: task.explanation,
     explanationDe,
     correctAnswerDisplay: expectedSentence,

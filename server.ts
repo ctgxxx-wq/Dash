@@ -186,10 +186,20 @@ const MIME_BY_EXT: Record<string, string> = {
 
 function tryServeStaticFile(req: NodeIncomingReq, res: NodeServerRes, rootDir: string): boolean {
   if (req.method !== "GET" && req.method !== "HEAD") return false;
-  const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  let urlPath: string;
+  try {
+    urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  } catch {
+    res.statusCode = 400;
+    res.setHeader("content-type", "text/plain; charset=utf-8");
+    res.setHeader("x-content-type-options", "nosniff");
+    res.end("Bad Request");
+    return true;
+  }
   const cleanRel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
-  const resolved = path.resolve(rootDir, cleanRel);
-  if (!resolved.startsWith(path.resolve(rootDir))) {
+  const resolvedRoot = path.resolve(rootDir);
+  const resolved = path.resolve(resolvedRoot, cleanRel);
+  if (resolved !== resolvedRoot && !resolved.startsWith(resolvedRoot + path.sep)) {
     return false;
   }
   if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
@@ -621,6 +631,42 @@ export async function startServer(customPort?: number) {
         if (csrfErr) {
           return jsonResponse(request, { ok: false, error: csrfErr }, 403);
         }
+        const parsedBody = await readBoundedJsonBody(request, 4_096).catch(() => ({
+          ok: false as const,
+          error: "",
+          status: 400,
+        }));
+        const body = parsedBody.ok ? parsedBody.data : {};
+        const cookieSess = verifyClassroomSessionCookie(request, env);
+        const rawCode =
+          typeof body.code === "string" && body.code.trim()
+            ? body.code
+            : cookieSess?.code || "";
+        const cleanCode = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const reqStudentId =
+          typeof body.studentId === "string" && body.studentId.trim()
+            ? body.studentId
+            : cookieSess?.code === cleanCode
+              ? cookieSess.studentId || ""
+              : "";
+        const cookieTok =
+          cookieSess && cookieSess.code === cleanCode && cookieSess.studentId === reqStudentId
+            ? cookieSess.studentToken
+            : undefined;
+        const studentToken =
+          extractBearerToken(request) ||
+          (typeof body.studentToken === "string" ? body.studentToken : "") ||
+          cookieTok ||
+          "";
+        if (cleanCode && reqStudentId && studentToken) {
+          const leaveRes = classroomHub.leaveStudent(cleanCode, {
+            studentId: reqStudentId,
+            studentToken,
+          });
+          if (!leaveRes.ok && leaveRes.status === 403) {
+            return jsonResponse(request, { ok: false, error: leaveRes.error }, 403);
+          }
+        }
         return jsonResponse(
           request,
           { ok: true },
@@ -1002,6 +1048,7 @@ export async function startServer(customPort?: number) {
           if (!bonusRes.ok) {
             return jsonResponse(request, { ok: false, error: bonusRes.error }, bonusRes.status);
           }
+          mpHub.creditPowerEnergy(cleanCode, reqStudentId);
           return jsonResponse(request, bonusRes, 200);
         }
       }

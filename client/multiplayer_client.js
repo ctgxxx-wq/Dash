@@ -13,8 +13,8 @@ const RECONNECT_MAX_MS = 12_000;
 const RECONNECT_BACKOFF_FACTOR = 1.8;
 const PROFILE_MIN_INTERVAL_MS = 210;
 const EMOTE_MIN_INTERVAL_MS = 260;
-const SLAP_MIN_INTERVAL_MS = 1_050;
-const POWER_CAST_MIN_INTERVAL_MS = 1_900;
+const SLAP_MIN_INTERVAL_MS = 1_150;
+const POWER_CAST_MIN_INTERVAL_MS = 2_050;
 
 const APPEARANCE_KEYS = [
   "skin",
@@ -30,6 +30,7 @@ const APPEARANCE_KEYS = [
   "bottomStyle",
   "bottomColor",
   "shoeColor",
+  "specialSkin",
 ];
 
 const VALID_ANIMS = new Set(["idle", "walk", "run", "jump", "ride", "sit", "wave", "tumble"]);
@@ -125,7 +126,11 @@ function normalizeClientProfile(raw) {
   for (const key of APPEARANCE_KEYS) {
     if (typeof srcAppearance[key] === "string") {
       const cleaned = stripControlChars(srcAppearance[key]).trim().slice(0, 24);
-      if (cleaned) appearance[key] = cleaned;
+      if (cleaned || key === "specialSkin") {
+        appearance[key] = cleaned;
+      }
+    } else if (key === "specialSkin" && srcAppearance[key] === null) {
+      appearance[key] = "";
     }
   }
   return { name, appearance };
@@ -493,6 +498,33 @@ export function createMultiplayerClient(options = {}) {
     }
   }
 
+  function requeueHttpBatch(batch) {
+    if (!httpModeActive || disposed || !Array.isArray(batch) || batch.length === 0) {
+      return;
+    }
+    const merged = [...batch, ...httpOutbox];
+    const next = [];
+    let lastPoseIdx = -1;
+    for (const ev of merged) {
+      if (!ev || typeof ev !== "object") continue;
+      if (ev.t === "pose") {
+        if (lastPoseIdx >= 0) {
+          next[lastPoseIdx] = ev;
+        } else {
+          lastPoseIdx = next.length;
+          next.push(ev);
+        }
+        continue;
+      }
+      next.push(ev);
+    }
+    while (next.length > 24) {
+      const dropIdx = next.findIndex((e) => e.t !== "hello");
+      next.splice(dropIdx >= 0 ? dropIdx : 0, 1);
+    }
+    httpOutbox = next;
+  }
+
   async function pumpHttpSync() {
     if (disposed || !httpModeActive || httpPollInFlight || typeof fetch !== "function") {
       return;
@@ -515,9 +547,17 @@ export function createMultiplayerClient(options = {}) {
           events: batch,
         }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        requeueHttpBatch(batch);
+        return;
+      }
       const data = await res.json();
-      if (!data?.ok || !httpModeActive || disposed) return;
+      if (!data?.ok || !httpModeActive || disposed) {
+        if (!data?.ok && httpModeActive && !disposed) {
+          requeueHttpBatch(batch);
+        }
+        return;
+      }
 
       const isNewSession = data.sessionId && data.sessionId !== httpSessionId;
       if (typeof data.sessionId === "string") {
@@ -532,7 +572,8 @@ export function createMultiplayerClient(options = {}) {
         }
       }
     } catch {
-      // Transient network hiccup; next poll will retry seamlessly
+      // Transient network hiccup; requeue batch so next poll retries without losing events
+      requeueHttpBatch(batch);
     } finally {
       httpPollInFlight = false;
     }

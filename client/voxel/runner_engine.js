@@ -679,7 +679,13 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     powerPreference: isSoftwareGl ? "low-power" : "high-performance",
     stencil: false,
   });
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  const isTouchDevice =
+    typeof window !== "undefined" &&
+    (Boolean(window.matchMedia?.("(pointer: coarse)")?.matches) ||
+      Boolean(window.matchMedia?.("(any-pointer: coarse)")?.matches) ||
+      (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0));
+  const maxDpr = isSoftwareGl ? 1 : isTouchDevice ? 1.5 : 2;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -694,7 +700,9 @@ export function createRunnerEngine(canvas, callbacks = {}) {
 
   // Environment IBL for crisp PBR voxel & gold highlights
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  const roomEnv = new RoomEnvironment();
+  const envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+  const envTex = envRenderTarget.texture;
   scene.environment = envTex;
 
   // Lighting: Sun key light + cool sky/ground hemi + bright rim
@@ -732,19 +740,18 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     depthWrite: false,
     uniforms: skyUniforms,
     vertexShader: `
-      varying vec3 vWorldPos;
+      varying vec3 vLocalPos;
       void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        vLocalPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
       uniform vec3 uTopColor;
       uniform vec3 uHorizonColor;
-      varying vec3 vWorldPos;
+      varying vec3 vLocalPos;
       void main() {
-        float h = clamp(normalize(vWorldPos).y * 1.45, 0.0, 1.0);
+        float h = clamp(normalize(vLocalPos).y * 1.45, 0.0, 1.0);
         gl_FragColor = vec4(mix(uHorizonColor, uTopColor, pow(h, 0.68)), 1.0);
       }
     `,
@@ -979,6 +986,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     stamina: STAMINA_MAX,
     staminaRegenDelay: 0,
     staminaOverchargeTimer: 0,
+    staminaExhausted: false,
     isSprinting: false,
     coyoteTimer: 0,
     jumpBufferTimer: 0,
@@ -1423,21 +1431,28 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       const overlayW = Math.max(0.8, p.width - 1.0);
       const overlayL = Math.max(0.8, p.length - 0.4);
       const topGeo = scaleBoxUvs(new THREE.BoxGeometry(overlayW, 0.03, overlayL), overlayW, 0.03, overlayL, 4.4);
-      const topMat = createOwnedMaterial({
-        map: texPack.deckMat.map,
-        bumpMap: texPack.deckMat.bumpMap,
-        bumpScale: 0.08,
-        color: p.colorOverride ? new THREE.Color(p.colorOverride) : new THREE.Color("#e8f0dc"),
-        roughness: 0.82,
-        metalness: 0.03,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      });
+      const topMat = p.colorOverride
+        ? createOwnedMaterial({
+            map: texPack.deckMat.map,
+            bumpMap: texPack.deckMat.bumpMap,
+            bumpScale: 0.08,
+            color: new THREE.Color(p.colorOverride),
+            roughness: 0.82,
+            metalness: 0.03,
+            polygonOffset: true,
+            polygonOffsetFactor: -1,
+            polygonOffsetUnits: -1,
+          })
+        : texPack.deckMat;
       const topPlate = new THREE.Mesh(topGeo, topMat);
       topPlate.position.set(0, 0.008, 0);
       topPlate.receiveShadow = !isSoftwareGl;
+      topPlate.matrixAutoUpdate = false;
+      topPlate.updateMatrix();
       grp.add(topPlate);
+
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
 
       // Textured side stone fascia plates along the outer thickness edges of every static platform
       const sideH = Math.max(1.0, p.thickness || 1.5);
@@ -1446,6 +1461,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         const fascia = new THREE.Mesh(sideGeo, texPack.curbMat);
         fascia.position.set(side * (p.width * 0.5 + 0.02), -sideH * 0.5, 0);
         fascia.receiveShadow = !isSoftwareGl;
+        fascia.matrixAutoUpdate = false;
+        fascia.updateMatrix();
         grp.add(fascia);
       }
       return grp;
@@ -2496,7 +2513,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       pGrp.add(topMesh, facePlane);
 
       grp.add(pGrp);
-      plates.push({ grp: pGrp, topMat, topMesh, plate: pl, flashTimer: 0, locked: false });
+      plates.push({ grp: pGrp, topMat, topMesh, facePlane, plate: pl, flashTimer: 0, locked: false });
     }
 
     return { grp, ws, signMat, plates };
@@ -2860,7 +2877,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       // Hanging vine garlands under select main track platforms
       for (let i = 0; i < course.platforms.length; i += 3) {
         const p = course.platforms[i];
-        if (p.kind !== "normal" && p.kind !== "checkpoint") continue;
+        if (p.kind !== "static" && p.kind !== "normal" && p.kind !== "checkpoint") continue;
         const yaw = p.yaw || 0;
         const rx = Math.cos(yaw);
         const rz = -Math.sin(yaw);
@@ -4229,7 +4246,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     finishReachedSent = false;
     tntFocusCrateId = null;
     tntBlastFlight = { active: false, timer: 0, crateId: null };
-    camYaw = currentCourse.spawn.yaw || 0;
+    camYaw = currentCourse?.spawn?.yaw || 0;
     camOrbitYawOffset = 0;
     camOrbitPitchOffset = 0;
     hitstopTimer = 0;
@@ -4240,6 +4257,17 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     player.stamina = STAMINA_MAX;
     player.staminaRegenDelay = 0;
     player.staminaOverchargeTimer = 0;
+    player.staminaExhausted = false;
+    player.shieldCharges = 0;
+    player.shieldTimer = 0;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      particles[i].life = 0;
+      pDummy.position.set(0, -100, 0);
+      pDummy.scale.setScalar(0.001);
+      pDummy.updateMatrix();
+      particleInst.setMatrixAt(i, pDummy.matrix);
+    }
+    particleInst.instanceMatrix.needsUpdate = true;
 
     if (!currentCourse) return;
     checkpointPos = {
@@ -4280,6 +4308,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         pl.locked = false;
         pl.flashTimer = 0;
         pl.topMesh.position.y = 0.08;
+        if (pl.facePlane) pl.facePlane.position.y = 0.18;
         pl.topMat.emissive.set("#1d4ed8");
         pl.topMat.emissiveIntensity = 0.25;
       }
@@ -4616,6 +4645,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           pl.topMat.emissive.set("#22c55e");
           pl.topMat.emissiveIntensity = 0.72;
           pl.topMesh.position.y = 0.02;
+          if (pl.facePlane) pl.facePlane.position.y = 0.12;
         } else if (pl.flashTimer > 0) {
           pl.flashTimer = Math.max(0, pl.flashTimer - dt);
           pl.topMat.emissive.set("#ef4444");
@@ -4624,6 +4654,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           pl.topMat.emissive.set("#1d4ed8");
           pl.topMat.emissiveIntensity = 0.28 + Math.sin(t * 3.5) * 0.08;
           pl.topMesh.position.y = 0.08;
+          if (pl.facePlane) pl.facePlane.position.y = 0.18;
         }
       }
     }
@@ -5058,15 +5089,27 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       moveFwd /= mag;
     }
 
-    // Shift / Mobile Sprint + Stamina Meter
+    // Shift / Mobile Sprint + Stamina Meter (with 20% exhaustion hysteresis)
     const wantSprint = (keys.has("ShiftLeft") || keys.has("ShiftRight") || mobileSprintHeld) && !isKnockedDown;
     const hasMoveInput = mag > 0.12;
-    const canSprint = wantSprint && hasMoveInput && (player.stamina > 0.4 || player.staminaOverchargeTimer > 0);
+    const staminaRecoveredThreshold = STAMINA_MAX * 0.2;
+    if (player.staminaExhausted && player.stamina >= staminaRecoveredThreshold) {
+      player.staminaExhausted = false;
+    }
+    const canSprint =
+      wantSprint &&
+      hasMoveInput &&
+      (player.staminaOverchargeTimer > 0 ||
+        player.boostTimer > 0 ||
+        (!player.staminaExhausted && player.stamina > 0.4));
     player.isSprinting = canSprint;
 
     if (canSprint) {
-      if (player.staminaOverchargeTimer <= 0) {
+      if (player.staminaOverchargeTimer <= 0 && player.boostTimer <= 0) {
         player.stamina = Math.max(0, player.stamina - STAMINA_DRAIN_PER_SEC * dt);
+        if (player.stamina <= 0) {
+          player.staminaExhausted = true;
+        }
         player.staminaRegenDelay = STAMINA_REGEN_DELAY;
       }
       if (player.grounded && Math.random() < 0.35) {
@@ -5121,7 +5164,9 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           ? 2.4
           : player.grounded
             ? 26
-            : 14.5;
+            : player.launchLockTimer > 0
+              ? 1.6
+              : 14.5;
     const targetVx = wishX * topSpeed;
     const targetVz = wishZ * topSpeed;
     player.vx = THREE.MathUtils.damp(player.vx, targetVx, accel, dt);
@@ -5168,8 +5213,13 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           const { fx, fz, rx, rz } = forwardVec(vine.yaw || 0);
           const launchFwd = 16.4;
           const steerLat = moveRight * 5.2;
-          player.vx = fx * launchFwd + rx * steerLat;
-          player.vz = fz * launchFwd + rz * steerLat;
+          if (activeClimbZone) {
+            player.vx = fx * (launchFwd + steerLat);
+            player.vz = fz * (launchFwd + steerLat);
+          } else {
+            player.vx = fx * launchFwd + rx * steerLat;
+            player.vz = fz * launchFwd + rz * steerLat;
+          }
           player.vy = 16.4;
           player.launchLockTimer = 0.28;
           player.lastVineId = vine.id;
@@ -5247,7 +5297,13 @@ export function createRunnerEngine(canvas, callbacks = {}) {
 
     if (!isKnockedDown && player.jumpBufferTimer > 0) {
       if (player.coyoteTimer > 0) {
-        player.vy = JUMP_VELOCITY;
+        if (player.grounded && surfNow) {
+          player.vx += surfNow.carryVx || 0;
+          player.vz += surfNow.carryVz || 0;
+          player.vy = JUMP_VELOCITY + Math.max(0, surfNow.carryVy || 0);
+        } else {
+          player.vy = JUMP_VELOCITY;
+        }
         player.grounded = false;
         player.standingPlatformId = null;
         player.coyoteTimer = 0;
@@ -5312,6 +5368,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       ? Math.max(1, Math.min(8, Math.ceil(totalDisp / 0.26)))
       : 1;
     const invSub = 1 / moveSubsteps;
+    let wallSlideEmitNormal = null;
 
     for (let s = 0; s < moveSubsteps; s++) {
       player.x += remDx * invSub;
@@ -5358,22 +5415,25 @@ export function createRunnerEngine(canvas, callbacks = {}) {
               if (player.vy < -4.6) {
                 player.vy = -4.6;
               }
-              if (Math.random() < 0.28) {
-                spawnParticleBurst(
-                  player.x - solidHit.nx * 0.25,
-                  player.y + 0.7,
-                  player.z - solidHit.nz * 0.25,
-                  1,
-                  "#5ce6db",
-                  2.0,
-                  0.24,
-                  0.7,
-                );
-              }
+              remDy = Math.max(remDy, -4.6 * dt);
+              wallSlideEmitNormal = player.wallTouchNormal;
             }
           }
         }
       }
+    }
+
+    if (wallSlideEmitNormal && Math.random() < 0.28) {
+      spawnParticleBurst(
+        player.x - wallSlideEmitNormal.nx * 0.25,
+        player.y + 0.7,
+        player.z - wallSlideEmitNormal.nz * 0.25,
+        1,
+        "#5ce6db",
+        2.0,
+        0.24,
+        0.7,
+      );
     }
 
     // Keep runner softly aligned to center climbing plane during 2D side-view ascent
@@ -5413,30 +5473,45 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           chosen: wallHit.panel.optionText,
           wall: wallHit.wall,
         });
-      } else if (player.hitCooldown <= 0) {
-        const firstAttempt = !choiceWallMissedTasks.has(wallHit.wall.taskId);
-        choiceWallMissedTasks.add(wallHit.wall.taskId);
-        player.vx = wallHit.knockVx;
-        player.vy = wallHit.knockVy;
-        player.vz = wallHit.knockVz;
-        player.grounded = false;
-        player.knockTimer = 0.48;
-        player.hitCooldown = 0.5;
-        shakeTrauma = 0.75;
-        const cwNode = choiceWallNodes.find((c) => c.wall.id === wallHit.wall.id);
-        const pNode = cwNode?.panels.find((pn) => pn.panel.id === wallHit.panel.id);
-        if (pNode) pNode.flashTimer = 0.65;
-        spawnParticleBurst(player.x, player.y + 1.0, player.z, 18, "#ef4444", 7.0, 0.55, 1.1);
-        soundFX.playBrickBounce();
-        callbacks.onInWorldGateResult?.({
-          mode: "choice_wall",
-          gateIndex: wallHit.wall.gateIndex,
-          taskId: wallHit.wall.taskId,
-          correct: false,
-          firstAttempt,
-          chosen: wallHit.panel.optionText,
-          wall: wallHit.wall,
-        });
+      } else {
+        // Always apply solid push-out on wrong panel so players can never phase through during hitCooldown
+        const wLoc = worldToLocalXZ(player.x, player.z, wallHit.wall.x, wallHit.wall.z, wallHit.wall.yaw);
+        const minFrontLz = 0.76 + PLAYER_RADIUS;
+        const pushLz = wLoc.lz < 0 ? -minFrontLz : minFrontLz;
+        const pushedWorld = localToWorldXZ(wLoc.lx, pushLz, wallHit.wall.x, wallHit.wall.z, wallHit.wall.yaw);
+        player.x = pushedWorld.wx;
+        player.z = pushedWorld.wz;
+        const { fx: wfx, fz: wfz } = forwardVec(wallHit.wall.yaw);
+        const fwdDot = player.vx * wfx + player.vz * wfz;
+        if (fwdDot > 0) {
+          player.vx -= wfx * fwdDot;
+          player.vz -= wfz * fwdDot;
+        }
+        if (player.hitCooldown <= 0) {
+          const firstAttempt = !choiceWallMissedTasks.has(wallHit.wall.taskId);
+          choiceWallMissedTasks.add(wallHit.wall.taskId);
+          player.vx = wallHit.knockVx;
+          player.vy = wallHit.knockVy;
+          player.vz = wallHit.knockVz;
+          player.grounded = false;
+          player.knockTimer = 0.48;
+          player.hitCooldown = 0.5;
+          shakeTrauma = 0.75;
+          const cwNode = choiceWallNodes.find((c) => c.wall.id === wallHit.wall.id);
+          const pNode = cwNode?.panels.find((pn) => pn.panel.id === wallHit.panel.id);
+          if (pNode) pNode.flashTimer = 0.65;
+          spawnParticleBurst(player.x, player.y + 1.0, player.z, 18, "#ef4444", 7.0, 0.55, 1.1);
+          soundFX.playBrickBounce();
+          callbacks.onInWorldGateResult?.({
+            mode: "choice_wall",
+            gateIndex: wallHit.wall.gateIndex,
+            taskId: wallHit.wall.taskId,
+            correct: false,
+            firstAttempt,
+            chosen: wallHit.panel.optionText,
+            wall: wallHit.wall,
+          });
+        }
       }
     }
 
@@ -5535,11 +5610,12 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       surfAfter && (surfAfter.platform.kind === "ramp" || surfAfter.platform.kind === "seesaw")
         ? 0.65
         : 0.42;
+    const groundSnapMargin = wasGrounded ? 0.36 : 0.08;
     const crossedTopDown = Boolean(
       surfAfter &&
       player.vy <= 0 &&
       prevPlayerY >= surfAfter.surfaceY - topDownTolerance &&
-      player.y <= surfAfter.surfaceY + 0.36,
+      player.y <= surfAfter.surfaceY + groundSnapMargin,
     );
     if (surfAfter && (crossedTopDown || isElevatorCatch)) {
       if (!wasGrounded && player.vy < -5.5) {
@@ -6312,8 +6388,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         stepCourseVisuals(courseTime, visDt);
       }
     } else if (gameState === "math" && tntFocusCrateId) {
-      // Keep live TNT crate sparks & 3D scene animating in background while top-right defusal card is open!
-      courseTime += visDt;
+      // Keep live TNT crate sparks & 3D scene animating in background while freezing courseTime!
       stepCourseVisuals(courseTime, visDt);
     } else {
       // Paused / Question / Stamina Math / Gameover: freeze gameplay physics
@@ -6586,6 +6661,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         return;
       }
       if (selfId && msg.targetId === selfId) {
+        if (gameState !== "playing") return;
         if (player.shieldCharges > 0) {
           player.shieldCharges = Math.max(0, player.shieldCharges - 1);
           if (player.shieldCharges === 0) player.shieldTimer = 0;
@@ -6956,6 +7032,18 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       disposeGroupResources(debugHitboxGroup);
       remoteMgr.dispose();
       localRig.dispose();
+      skyGeo.dispose();
+      skyMat.dispose();
+      waterGeo.dispose();
+      waterMat.dispose();
+      contactShadow.geometry?.dispose?.();
+      contactShadow.material?.map?.dispose?.();
+      contactShadow.material?.dispose?.();
+      particleGeo.dispose();
+      particleMat.dispose();
+      particleInst.dispose?.();
+      roomEnv.dispose?.();
+      envRenderTarget.dispose?.();
       envTex.dispose();
       pmrem.dispose();
       renderer.dispose();

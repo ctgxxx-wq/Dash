@@ -1,11 +1,11 @@
 {
-  "name": "GeminIsland",
-  "short_name": "GeminIsland",
-  "description": "Add your contribution to the voxel world!",
+  "name": "GeminIsland Dash",
+  "short_name": "GeminIsland Dash",
+  "description": "3D-Voxel-Hindernisparcours: Weiche Hindernissen & TNT-Kisten aus und meistere alle 10 deutschen Grammatik-Tore bis zur Zielkrone.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "background_color": "#6db3f2",
+  "theme_color": "#6db3f2",
   "icons": [
     { "src": "/favicon-32.png", "sizes": "32x32", "type": "image/png" },
     { "src": "/favicon.png", "sizes": "64x64", "type": "image/png" }

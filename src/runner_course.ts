@@ -6,11 +6,27 @@ import {
   GERMAN_GRAMMAR_STATIONS,
   VOCAB_ORBS_BY_LEVEL,
   evaluateTaskAnswer,
+  getPublicStations,
   type GrammarStationSpec,
   type GrammarTaskChoice,
   type GrammarTaskWordOrder,
   type VocabOrbSpec,
 } from "./german_curriculum";
+
+let cachedTaskHintDeMap: Map<string, string> | null = null;
+function getTaskHintDe(stationId: string, taskId: string, fallback: string): string {
+  if (!cachedTaskHintDeMap) {
+    cachedTaskHintDeMap = new Map<string, string>();
+    for (const st of getPublicStations()) {
+      for (const task of st.tasks) {
+        if (task.promptHintDe) {
+          cachedTaskHintDeMap.set(`${st.id}:${task.id}`, task.promptHintDe);
+        }
+      }
+    }
+  }
+  return cachedTaskHintDeMap.get(`${stationId}:${taskId}`) || fallback;
+}
 
 export interface CourseTheme {
   id: string;
@@ -2234,7 +2250,7 @@ class CourseBuilder {
     const evalMeta = evaluateTaskAnswer(this.station.id, task.id, task.correctAnswer);
     const explanationDe = evalMeta.ok ? evalMeta.explanationDe : task.explanation;
     const explanationEn = evalMeta.ok ? evalMeta.explanation : task.explanation;
-    const hintDe = task.promptHint;
+    const hintDe = getTaskHintDe(this.station.id, task.id, task.promptHint);
 
     const totalWidth = Math.min(gate.width - 0.6, 19.6);
     const count = Math.max(2, task.options.length);
@@ -2264,7 +2280,7 @@ class CourseBuilder {
       z: gate.z,
       yaw: gate.yaw,
       totalWidth,
-      height: 3.7,
+      height: 5.4,
       panels,
     });
     return plat;
@@ -2325,7 +2341,7 @@ class CourseBuilder {
       gateIndex,
       taskId: woTask.id,
       promptDe: woTask.promptDe,
-      hintDe: woTask.promptHint,
+      hintDe: getTaskHintDe(this.station.id, woTask.id, woTask.promptHint),
       hintEn: woTask.promptHint,
       explanationDe,
       explanationEn,
@@ -2908,6 +2924,24 @@ export function buildRunnerCourse(level: number, worldOptions?: WorldCourseOptio
     const wMain = p.trackWidth;
     const gapBase = Math.round(1.4 * p.gapScale * 100) / 100;
     const eSpd = p.enemySpeedMul;
+    const worldBiome = worldOptions?.worldId || "default";
+    const allowIceLane = worldBiome === "default" || worldBiome === "ice_cave";
+    const addBiomeLane = (
+      length: number,
+      width: number,
+      gapBefore: number,
+      altKind: "conveyor" | "static",
+    ): CoursePlatform => {
+      if (allowIceLane) return b.addIceLane(length, width, gapBefore);
+      if (altKind === "conveyor") {
+        const dirSign = worldBiome === "ruins"
+          ? (b.lvl % 2 === 0 ? -1 : 1)
+          : (b.lvl % 2 === 0 ? 1 : -1);
+        const speedBase = worldBiome === "lava_volcano" ? 4.0 : 3.6;
+        return b.addConveyorLane(length, width, dirSign * speedBase * (1 + (b.lvl - 1) * 0.05), gapBefore);
+      }
+      return b.addStraight(length, width, { gapBefore });
+    };
 
     if (opts?.climbTower) {
       const pre = b.addStraight(18, wMain);
@@ -2942,7 +2976,7 @@ export function buildRunnerCourse(level: number, worldOptions?: WorldCourseOptio
         laser: b.lvl >= 4,
       });
 
-      const sB = b.addIceLane(20, wMain, gapBase);
+      const sB = addBiomeLane(20, wMain, gapBase, worldBiome === "lava_volcano" ? "conveyor" : "static");
       b.addPendulumAt(sB.x, sB.y, sB.z, b.yaw, 0.4, 1.45);
       b.addEnemyAt(enemyB, sB.x, sB.y, sB.z, b.yaw, { patrolSpan: 6.0, speed: 1.4 * eSpd });
       if (p.lasersEnabled) {
@@ -3012,10 +3046,10 @@ export function buildRunnerCourse(level: number, worldOptions?: WorldCourseOptio
           phase: 0.6,
         });
       }
-      const ice = b.addIceLane(18, wMain, gapBase);
-      b.addSpinnerAt(ice.x, ice.y, ice.z, 6.4, -1.45, 0.5);
-      if (opts?.includeTnt) b.addTntCrateAt(ice, { lateral: -5.8, forward: 4.2 });
-      if (opts?.orb) b.addVocabOrbAt(opts.orb, ice, { lateral: 5.8, forward: -4.0 });
+      const laneB = addBiomeLane(18, wMain, gapBase, worldBiome === "lava_volcano" ? "static" : "conveyor");
+      b.addSpinnerAt(laneB.x, laneB.y, laneB.z, 6.4, -1.45, 0.5);
+      if (opts?.includeTnt) b.addTntCrateAt(laneB, { lateral: -5.8, forward: 4.2 });
+      if (opts?.orb) b.addVocabOrbAt(opts.orb, laneB, { lateral: 5.8, forward: -4.0 });
       b.addMovingBridge(
         12.0,
         Math.max(10.5, 14.5 - (b.lvl - 1) * 0.65),
@@ -3726,25 +3760,33 @@ export function evaluateSolidBlockCollisions(
       }
 
       const { fx, fz, rx, rz } = forwardVec(box.yaw);
+      let nx = 0;
+      let nz = 0;
       if (penZ <= penX) {
         const signZ = lz >= 0 ? 1 : -1;
         const clampedLz = signZ * (hl + 0.002);
         rxPos = box.x + rx * lx - fx * clampedLz;
         rzPos = box.z + rz * lx - fz * clampedLz;
-        outNx = -fx * signZ;
-        outNz = -fz * signZ;
+        nx = -fx * signZ;
+        nz = -fz * signZ;
       } else {
         const signX = lx >= 0 ? 1 : -1;
         const clampedLx = signX * (hw + 0.002);
         rxPos = box.x + rx * clampedLx - fx * lz;
         rzPos = box.z + rz * clampedLx - fz * lz;
-        outNx = rx * signX;
-        outNz = rz * signX;
+        nx = rx * signX;
+        nz = rz * signX;
+      }
+      if (box.wallJump || !canWallJump) {
+        outNx = nx;
+        outNz = nz;
       }
       collided = true;
       passHit = true;
       if (box.wall) {
-        hitWall = box.wall;
+        if (box.wallJump || !canWallJump) {
+          hitWall = box.wall;
+        }
         if (box.wallJump) canWallJump = true;
       }
       if (box.platform) {
@@ -4252,6 +4294,9 @@ export function evaluateObstacleCollisions(
   playerHeight: number,
   timeSec: number,
 ): ObstacleHitResult | null {
+  // Evaluate hazards (such as laser_trap) with priority over passive boost pads
+  // so standing on a boost pad never masks an overlapping laser or trap.
+  let deferredBoost: ObstacleHitResult | null = null;
   for (const obs of course.obstacles) {
     if (obs.kind === "boost" || obs.kind === "jumppad") {
       const yaw = obs.yaw || 0;
@@ -4271,14 +4316,16 @@ export function evaluateObstacleCollisions(
             isHazard: false,
           };
         }
-        return {
-          kind: "boost",
-          obstacleId: obs.id,
-          knockVx: fx,
-          knockVy: 0,
-          knockVz: fz,
-          isHazard: false,
-        };
+        if (!deferredBoost) {
+          deferredBoost = {
+            kind: "boost",
+            obstacleId: obs.id,
+            knockVx: fx,
+            knockVy: 0,
+            knockVz: fz,
+            isHazard: false,
+          };
+        }
       }
       continue;
     }
@@ -4531,7 +4578,7 @@ export function evaluateObstacleCollisions(
       continue;
     }
   }
-  return null;
+  return deferredBoost;
 }
 
 export interface ChoiceWallCollisionResult {

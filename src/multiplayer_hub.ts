@@ -35,6 +35,14 @@ const MP_MIN_EMOTE_INTERVAL_MS = 250;
 const MP_MIN_SLAP_INTERVAL_MS = 1_100;
 const MP_MIN_POWER_CAST_INTERVAL_MS = 2_000;
 const MP_HAZARD_TARGET_COOLDOWN_MS = 6_000;
+const MP_MAX_POWER_ENERGY = 100;
+const MP_POWER_BONUS_CREDIT = 25;
+const MP_POWER_COSTS: Record<SpectatorPowerKind, number> = {
+  boost: 30,
+  shield: 40,
+  frost: 35,
+  boing: 45,
+};
 
 const MP_VALID_ANIMS = new Set<MultiplayerAnim>([
   "idle",
@@ -111,7 +119,8 @@ function sanitizeMpAppearance(
   fallback: Readonly<MultiplayerAppearance> = DEFAULT_MP_APPEARANCE,
 ): MultiplayerAppearance {
   const obj = isPlainRecord(raw) ? raw : {};
-  return {
+  const fallbackRec = fallback as Readonly<Record<string, unknown>>;
+  const out: MultiplayerAppearance & { specialSkin?: string } = {
     skin: sanitizeMpToken(obj.skin, MP_COLOR_TOKEN_RE, fallback.skin),
     hairStyle: sanitizeMpToken(obj.hairStyle, MP_STYLE_TOKEN_RE, fallback.hairStyle),
     hairColor: sanitizeMpToken(obj.hairColor, MP_COLOR_TOKEN_RE, fallback.hairColor),
@@ -126,6 +135,14 @@ function sanitizeMpAppearance(
     bottomColor: sanitizeMpToken(obj.bottomColor, MP_COLOR_TOKEN_RE, fallback.bottomColor),
     shoeColor: sanitizeMpToken(obj.shoeColor, MP_COLOR_TOKEN_RE, fallback.shoeColor),
   };
+  const fallbackSpecial =
+    typeof fallbackRec.specialSkin === "string" ? fallbackRec.specialSkin : "";
+  const rawSpecial = obj.specialSkin !== undefined ? obj.specialSkin : fallbackSpecial;
+  const cleanedSpecial = sanitizeMpToken(rawSpecial, MP_STYLE_TOKEN_RE, "");
+  if (cleanedSpecial) {
+    out.specialSkin = cleanedSpecial;
+  }
+  return out;
 }
 
 function clampMpRound(
@@ -244,6 +261,7 @@ interface ClientSession {
   lastSlapMs: number;
   lastPowerCastMs: number;
   lastHazardReceivedMs: number;
+  powerEnergy: number;
   lastPollMs: number;
 }
 
@@ -410,6 +428,23 @@ export class MultiplayerHub {
     }
   }
 
+  public creditPowerEnergy(
+    roomCode: string,
+    studentId: string,
+    amount = MP_POWER_BONUS_CREDIT,
+  ): void {
+    const targetRoom = sanitizeMpRoomCode(roomCode);
+    const cleanStudentId = sanitizeMpOptionalId(studentId, MP_STUDENT_ID_RE, null);
+    if (!cleanStudentId) return;
+    const credit = Math.max(0, Math.min(MP_MAX_POWER_ENERGY, Math.trunc(Number(amount) || 0)));
+    if (credit <= 0) return;
+    for (const session of this.sessions.values()) {
+      if ((session.state.roomCode || "PUBLIC") !== targetRoom) continue;
+      if (session.state.studentId !== cleanStudentId) continue;
+      session.powerEnergy = Math.min(MP_MAX_POWER_ENERGY, session.powerEnergy + credit);
+    }
+  }
+
   public dispose(): void {
     clearInterval(this.cleanupTimer);
     for (const sid of [...this.sessions.keys()]) {
@@ -446,6 +481,7 @@ export class MultiplayerHub {
       lastSlapMs: 0,
       lastPowerCastMs: 0,
       lastHazardReceivedMs: 0,
+      powerEnergy: MP_MAX_POWER_ENERGY,
       lastPollMs: now,
     };
     this.sessions.set(sessionId, session);
@@ -794,6 +830,23 @@ export class MultiplayerHub {
       if (now - session.lastPowerCastMs < MP_MIN_POWER_CAST_INTERVAL_MS) return;
 
       const roomCode = session.state.roomCode || "PUBLIC";
+      const roundState = this.getRoomRoundStateFn(roomCode);
+      if (roundState && roundState.phase === "running" && session.state.studentId) {
+        const hasFinished = roundState.finishers.some(
+          (f) => f.studentId === session.state.studentId,
+        );
+        const isSpectatorRoom =
+          session.state.room === "lobby" ||
+          session.state.room === "spectate" ||
+          session.state.room === "results";
+        if (!hasFinished && !isSpectatorRoom) {
+          return;
+        }
+      }
+
+      const powerCost = MP_POWER_COSTS[powerKind];
+      if (session.powerEnergy < powerCost) return;
+
       let targetSession: ClientSession | null = null;
       for (const peer of this.sessions.values()) {
         if (!peer.state.joined) continue;
@@ -811,6 +864,7 @@ export class MultiplayerHub {
       }
 
       session.lastPowerCastMs = now;
+      session.powerEnergy = Math.max(0, session.powerEnergy - powerCost);
       session.state.lastSeenAt = now;
       if (isHazard) {
         targetSession.lastHazardReceivedMs = now;

@@ -20,6 +20,8 @@ const DEFAULT_ROUND_DURATION_SEC = 420; // 7 minutes
 const MIN_ROUND_DURATION_SEC = 120; // 2 minutes
 const MAX_ROUND_DURATION_SEC = 900; // 15 minutes
 const ROUND_COUNTDOWN_MS = 5_000;
+const MIN_FINISH_ELAPSED_SEC = 5;
+const LOUNGE_BONUS_MIN_INTERVAL_MS = 1_500;
 
 export interface ClassroomStudent {
   id: string;
@@ -187,6 +189,7 @@ interface RoomTimerHandles {
 export class ClassroomHub {
   private rooms = new Map<string, ClassroomRoom>();
   private roundTimers = new Map<string, RoomTimerHandles>();
+  private lastLoungeBonusMs = new Map<string, number>();
   private onRoomEvent?: (roomCode: string, payload: unknown) => void;
 
   constructor(options?: { onRoomEvent?: (roomCode: string, payload: unknown) => void }) {
@@ -197,6 +200,16 @@ export class ClassroomHub {
   public dispose(): void {
     for (const code of [...this.roundTimers.keys()]) {
       this.clearRoomTimers(code);
+    }
+    this.lastLoungeBonusMs.clear();
+  }
+
+  private clearRoomBonusTimestamps(code: string): void {
+    const prefix = `${code}:`;
+    for (const key of this.lastLoungeBonusMs.keys()) {
+      if (key.startsWith(prefix)) {
+        this.lastLoungeBonusMs.delete(key);
+      }
     }
   }
 
@@ -236,6 +249,7 @@ export class ClassroomHub {
     for (const [code, room] of this.rooms.entries()) {
       if (now - room.lastActivityAt > ROOM_IDLE_TTL_MS) {
         this.clearRoomTimers(code);
+        this.clearRoomBonusTimestamps(code);
         this.rooms.delete(code);
       }
     }
@@ -250,6 +264,7 @@ export class ClassroomHub {
       }
       if (!oldestCode) break;
       this.clearRoomTimers(oldestCode);
+      this.clearRoomBonusTimestamps(oldestCode);
       this.rooms.delete(oldestCode);
     }
   }
@@ -338,13 +353,21 @@ export class ClassroomHub {
   }
 
   private saveToDisk(): void {
+    const tmpPath = `${PERSIST_PATH}.${process.pid}.${nodeCrypto.randomBytes(6).toString("hex")}.tmp`;
     try {
+      fs.mkdirSync(path.dirname(PERSIST_PATH), { recursive: true });
       const payload = JSON.stringify({
         rooms: Array.from(this.rooms.values()),
       });
-      fs.writeFileSync(PERSIST_PATH, payload, "utf8");
+      fs.writeFileSync(tmpPath, payload, "utf8");
+      fs.renameSync(tmpPath, PERSIST_PATH);
     } catch {
-      // Non-fatal in read-only environments
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Non-fatal cleanup
+      }
+      // Non-fatal in read-only or ephemeral environments
     }
   }
 
@@ -648,11 +671,23 @@ export class ClassroomHub {
 
     const now = Date.now();
     const rawElapsed = Number(params.elapsedSec);
-    const elapsedSec =
-      Number.isFinite(rawElapsed) && rawElapsed >= 0
-        ? Math.min(MAX_ROUND_DURATION_SEC, Math.round(rawElapsed * 10) / 10)
-        : 0;
-    const stars = Math.max(0, Math.min(3, Math.trunc(Number(params.stars) || 0)));
+    if (!Number.isFinite(rawElapsed) || rawElapsed < MIN_FINISH_ELAPSED_SEC) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Invalid round finish time.",
+      };
+    }
+    const elapsedSec = Math.min(MAX_ROUND_DURATION_SEC, Math.round(rawElapsed * 10) / 10);
+    const rawStars = Number(params.stars);
+    if (params.stars !== undefined && (!Number.isFinite(rawStars) || rawStars < 0 || rawStars > 3)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Invalid star count.",
+      };
+    }
+    const stars = Number.isFinite(rawStars) ? Math.max(0, Math.min(3, Math.trunc(rawStars))) : 0;
 
     const finisher: ClassroomRoundFinisher = {
       studentId: student.id,
@@ -695,11 +730,30 @@ export class ClassroomHub {
     if (!safeCompareTokens(params.studentToken, student.studentToken)) {
       return { ok: false, status: 403, error: "Invalid student session token." };
     }
+    if (room.round.phase !== "running" && room.round.phase !== "ended") {
+      return {
+        ok: false,
+        status: 409,
+        error: "Lounge bonus points are only awarded during or after a round.",
+      };
+    }
+    const now = Date.now();
+    const rateKey = `${room.code}:${student.id}`;
+    const lastBonusAt = this.lastLoungeBonusMs.get(rateKey) ?? 0;
+    if (now - lastBonusAt < LOUNGE_BONUS_MIN_INTERVAL_MS) {
+      return {
+        ok: false,
+        status: 429,
+        error: "Too many bonus claims — please wait a moment.",
+      };
+    }
+    this.lastLoungeBonusMs.set(rateKey, now);
+
     const pts = Math.max(10, Math.min(50, Math.trunc(Number(params.points) || 15)));
     student.loungeBonus = Math.min(5000, (student.loungeBonus || 0) + pts);
     student.totalScore = computeStudentTotalScore(student);
-    student.lastActiveAt = Date.now();
-    room.lastActivityAt = student.lastActiveAt;
+    student.lastActiveAt = now;
+    room.lastActivityAt = now;
 
     const finisher = room.round.finishers.find((f) => f.studentId === student.id);
     if (finisher) {
@@ -813,6 +867,42 @@ export class ClassroomHub {
     });
 
     return { ok: true, student: pubStudent, studentToken: student.studentToken, room: summary };
+  }
+
+  public leaveStudent(
+    rawCode: unknown,
+    params: {
+      studentId: unknown;
+      studentToken: unknown;
+    },
+  ):
+    | { ok: true; removed: boolean; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    const studentId = typeof params.studentId === "string" ? params.studentId : "";
+    const student = room.students[studentId];
+    if (!student) {
+      return { ok: true, removed: false, room: toPublicRoom(room) };
+    }
+    if (!safeCompareTokens(params.studentToken, student.studentToken)) {
+      return { ok: false, status: 403, error: "Invalid student session token." };
+    }
+    delete room.students[studentId];
+    this.lastLoungeBonusMs.delete(`${room.code}:${studentId}`);
+    room.lastActivityAt = Date.now();
+    this.saveToDisk();
+
+    const summary = toPublicRoom(room);
+    this.onRoomEvent?.(room.code, {
+      type: "classroom_progress",
+      code: room.code,
+      room: summary,
+    });
+    return { ok: true, removed: true, room: summary };
   }
 
   public updateStudentProfile(
