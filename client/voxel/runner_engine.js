@@ -4469,6 +4469,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   }
 
   function releaseJumpInput() {
+    if (!jumpHeld) return;
     jumpHeld = false;
     if (gameState === "playing" && player.launchLockTimer <= 0 && player.vy > 3.2) {
       player.vy *= 0.52;
@@ -5170,6 +5171,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           player.vx = fx * launchFwd + rx * steerLat;
           player.vz = fz * launchFwd + rz * steerLat;
           player.vy = 16.4;
+          player.launchLockTimer = 0.28;
           player.lastVineId = vine.id;
           player.lastVineCooldown = 0.48;
           player.vineCooldown = 0.08;
@@ -5829,6 +5831,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           en.flyTimer = 0;
         }
         player.vy = enemyHit.bounceVy;
+        player.launchLockTimer = 0.24;
         player.grounded = false;
         player.jumpsRemaining = 1; // restore double jump on enemy bounce!
         player.flipTimer = 0.36;
@@ -6392,6 +6395,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       player.staminaRegenDelay = 0;
       player.staminaOverchargeTimer = Math.max(player.staminaOverchargeTimer, 3.0);
       player.vy = 11.8;
+      player.launchLockTimer = 0.24;
+      player.hitCooldown = Math.max(player.hitCooldown, 1.2);
       player.grounded = false;
       player.jumpsRemaining = 2;
       spawnParticleBurst(player.x, player.y + 0.8, player.z, 22, "#5ef28c", 7.2, 0.6, 1.15);
@@ -6651,6 +6656,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           return true;
         }
         player.vy = Math.max(player.vy, 13.8);
+        player.launchLockTimer = 0.24;
         player.grounded = false;
         player.jumpsRemaining = Math.max(1, player.jumpsRemaining);
         player.squashY = 1.32;

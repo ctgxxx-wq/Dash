@@ -22,7 +22,7 @@ class RunnerSoundFX {
     if (!this.ctx) {
       this.ctx = new AudioCtor();
     }
-    if (this.ctx.state === "suspended") {
+    if (this.ctx.state === "suspended" || this.ctx.state === "interrupted") {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -50,10 +50,14 @@ class RunnerSoundFX {
   }
 
   setWorldMusicSlot(slot) {
-    this.musicSlot = slot || null;
+    const nextSlot = slot || null;
+    const wasPlaying = Boolean(this.musicTimer);
+    if (nextSlot === this.musicSlot && (wasPlaying || !nextSlot)) return;
+    this.stopWorldMusic();
+    this.musicSlot = nextSlot;
     this.musicStep = 0;
-    if (!this.musicSlot) {
-      this.stopWorldMusic();
+    if (wasPlaying && this.musicSlot && !this.muted) {
+      this.startWorldMusic();
     }
   }
 

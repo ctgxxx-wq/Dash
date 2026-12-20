@@ -1576,10 +1576,9 @@ test("jungle sub-levels have unique running paths and every biome has distinct, 
     false,
     "Jungle-1 2D tower should stay forgiving without crumbling bridge",
   );
-  assert.equal(
-    jCourses[1].platforms.filter((p) => p.id.includes("j_sh")).length,
-    2,
-    "Jungle-2 2D tower should feature twin counter-phase bamboo shuttles",
+  assert.ok(
+    jCourses[1].platforms.filter((p) => p.id.includes("j_sh")).length >= 2,
+    "Jungle-2 2D tower should feature at least twin bamboo shuttles (including cp1 bridge shuttle)",
   );
   assert.ok(
     jCourses[1].vines.length >= 3,
@@ -1892,6 +1891,69 @@ test("developer secret code 'setsna' unlocks and persists the Setsna Supermoto s
   assert.deepEqual(loadUnlockedSkins(fakeStorage), []);
   saveUnlockedSkins(fakeStorage, [SETSNA_SUPERMOTO_SKIN_ID, SETSNA_SUPERMOTO_SKIN_ID]);
   assert.deepEqual(loadUnlockedSkins(fakeStorage), [SETSNA_SUPERMOTO_SKIN_ID]);
+});
+
+test("Wave 1 P0 regressions: climb summit pads reach yTop, jungle-2/3 bridge cp1->sh1, and boss/enemy speeds stay playable", () => {
+  const GRAVITY = 29.5;
+  const worldIds = ["jungle", "ice_cave", "lava_volcano", "ruins"];
+  const summitPadKeys: Record<string, string> = {
+    jungle: "j_pad3",
+    ice_cave: "i_pad_top",
+    lava_volcano: "v_pad_top",
+    ruins: "r_pad_top",
+  };
+
+  for (const wid of worldIds) {
+    const world = getWorldById(wid);
+    for (const lvl of world.levels) {
+      const course = buildRunnerCourse(lvl.grammarLevel, {
+        worldId: world.id,
+        levelIndex: lvl.index,
+        worldLevelId: lvl.id,
+        theme: world.palette,
+        obstacleSet: world.obstacleSet,
+        environment: world.environment,
+        musicSlot: world.musicSlot,
+        boss: lvl.boss,
+      });
+
+      // 1. All bosses & enemies must stay within playable peak speeds (v_peak = omega * patrolSpan)
+      for (const en of course.enemies) {
+        const peakSpeed = en.speed * en.patrolSpan;
+        if (en.isBoss) {
+          assert.ok(
+            peakSpeed <= 10.0,
+            `${lvl.id} boss ${en.id} peak speed ${peakSpeed.toFixed(2)} m/s exceeds 10 m/s`,
+          );
+        } else {
+          assert.ok(
+            peakSpeed <= 16.0,
+            `${lvl.id} enemy ${en.id} peak speed ${peakSpeed.toFixed(2)} m/s exceeds 16 m/s`,
+          );
+        }
+      }
+
+      // 2. Summit launch pad in each 2D climb tower must clear zone.yTop with margin
+      const zone = course.climbZones[0];
+      assert.ok(zone, `${lvl.id} should have a 2D climb zone`);
+      const padId = summitPadKeys[wid];
+      const pad = course.obstacles.find((o) => o.kind === "jumppad" && o.id.includes(padId));
+      assert.ok(pad, `${lvl.id} should have summit launch pad ${padId}`);
+      const padApex = pad.y + (pad.jumpVy || 16) ** 2 / (2 * GRAVITY);
+      assert.ok(
+        padApex >= zone.yTop + 1.0,
+        `${lvl.id} ${padId} apex ${padApex.toFixed(2)}m fails to clear summit ${zone.yTop.toFixed(2)}m + 1.0m`,
+      );
+
+      // 3. Jungle-2 & Jungle-3 must include j_sh0 to bridge j_cp1 back to j_sh1
+      if (wid === "jungle" && lvl.index >= 2) {
+        assert.ok(
+          course.platforms.some((p) => p.id.includes("j_sh0")),
+          `${lvl.id} must include j_sh0 shuttle bridging j_cp1 to j_sh1`,
+        );
+      }
+    }
+  }
 });
 
 

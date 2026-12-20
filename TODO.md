@@ -18,30 +18,30 @@
 ## Wave 1 — P0 Stability, Soft-Locks & iPad Playability
 
 ### Physics, Climb Towers & Bosses
-- [ ] **Fix `jungle-2` & `jungle-3` soft-lock** (`src/runner_course.ts`): `j_cp1` shifts to `F = 64.5` while `j_sh1` stays at `F = 36.0 ± 4.2` (15.45 m horizontal + 4.8 m vertical gap with no pad — physically impossible).
-- [ ] **Fix all four Level 3 climb tower summits** (`src/runner_course.ts`): `effectiveRise` grows `+5–6 m` without scaling Phase 4/5 balconies, elevators, wall-jump chimneys, or launch pads (`jungle-3`, `ruins-3`, `lava_volcano-3`, `ice_cave-3`).
+- [x] **Fix `jungle-2` & `jungle-3` soft-lock** (`src/runner_course.ts`): `j_cp1` shifts to `F = 64.5` while `j_sh1` stays at `F = 36.0 ± 4.2` (15.45 m horizontal + 4.8 m vertical gap with no pad — physically impossible).
+- [x] **Fix all four Level 3 climb tower summits** (`src/runner_course.ts`): `effectiveRise` grows `+5–6 m` without scaling Phase 4/5 balconies, elevators, wall-jump chimneys, or launch pads (`jungle-3`, `ruins-3`, `lava_volcano-3`, `ice_cave-3`).
 - [ ] **Fix 2D climb solid-block collision ordering** (`client/voxel/runner_engine.js`, `src/runner_course.ts`): run top-down surface landing / elevator catch before horizontal solid-box push-out so falling players aren't ejected off ledges and rising Y-elevators.
-- [ ] **Make all four 2D climb TNT crates reachable** (`src/runner_course.ts`): remove lateral offsets (`-2.8 m`, `+2.5 m`, `-2.4 m`, `+2.2 m`) that exceed the `1.435 m` trigger reach in locked `lx → 0` 2D mode.
+- [x] **Make all four 2D climb TNT crates reachable** (`src/runner_course.ts`): remove lateral offsets (`-2.8 m`, `+2.5 m`, `-2.4 m`, `+2.2 m`) that exceed the `1.435 m` trigger reach in locked `lx → 0` 2D mode.
 - [ ] **Align 2D climb seesaws, dart traps, pendulums & pistons** to the 2D climb plane instead of operating perpendicular into/out of the side-view camera.
-- [ ] **Fix supersonic world bosses** (`client/worlds.js`, `src/runner_course.ts`): convert `enemy.speed` from raw angular frequency `5.0–6.4 rad/s` (40–57 m/s!) to real `m/s` (`ω = speed / patrolSpan`).
-- [ ] **Fix double-multiplied regular enemy speeds** (`src/runner_course.ts`): remove redundant `speedScale` multiplication (`1.45 * eSpd * speedScale` reaches `19.7 m/s` on Level 7).
-- [ ] **Fix `releaseJumpInput` double-cut & special launch lock** (`client/voxel/runner_engine.js`, `client/app.js`):
+- [x] **Fix supersonic world bosses** (`client/worlds.js`, `src/runner_course.ts`): convert `enemy.speed` from raw angular frequency `5.0–6.4 rad/s` (40–57 m/s!) to real `m/s` (`ω = speed / patrolSpan`).
+- [x] **Fix double-multiplied regular enemy speeds** (`src/runner_course.ts`): remove redundant `speedScale` multiplication (`1.45 * eSpd * speedScale` reaches `19.7 m/s` on Level 7).
+- [x] **Fix `releaseJumpInput` double-cut & special launch lock** (`client/voxel/runner_engine.js`, `client/app.js`):
   - Add `if (!jumpHeld) return;` guard in `releaseJumpInput()`.
   - Set `launchLockTimer` on vine launch (`vy = 16.4`), enemy stomp (`vy = 14.2`), TNT hop (`vy = 11.8`), and Boing (`vy = 13.8`).
   - Stop `mobileJumpBtn` `pointerup` from bubbling into `window.pointerup` (73% jump velocity loss on iPad).
 
 ### iPad Controls, Audio & Settings Menu
-- [ ] **Fix multi-touch `pointerId` tracking** (`client/app.js`): track individual `pointerId` + `setPointerCapture` + `lostpointercapture` on Joystick, Sprint, Jump, Slap, and Camera Drag; remove blanket `window.pointerup` cancelling Sprint/Jump when lifting another finger; remove `pointerleave` cancel on Sprint.
-- [ ] **Fix Settings menu hidden labels on iPad** (`public/styles.css`): override `.hud-settings-menu .hud-btn-text { display: inline; }` inside `@media (max-width: 1120px)` and fix `.game-hud` z-index stacking context so Settings dropdown never renders behind banners/modals.
-- [ ] **Fix iPadOS Safari AudioContext `"interrupted"` state & music switching** (`client/voxel/sound_fx.js`): resume `"interrupted"` as well as `"suspended"`, and restart `musicTimer` in `setWorldMusicSlot()` when switching worlds.
+- [x] **Fix multi-touch `pointerId` tracking** (`client/app.js`): track individual `pointerId` + `setPointerCapture` + `lostpointercapture` on Joystick, Sprint, Jump, Slap, and Camera Drag; remove blanket `window.pointerup` cancelling Sprint/Jump when lifting another finger; remove `pointerleave` cancel on Sprint.
+- [x] **Fix Settings menu hidden labels on iPad** (`public/styles.css`): override `.hud-settings-menu .hud-btn-text { display: inline; }` inside `@media (max-width: 1120px)` and fix `.game-hud` z-index stacking context so Settings dropdown never renders behind banners/modals.
+- [x] **Fix iPadOS Safari AudioContext `"interrupted"` state & music switching** (`client/voxel/sound_fx.js`): resume `"interrupted"` as well as `"suspended"`, and restart `musicTimer` in `setWorldMusicSlot()` when switching worlds.
 
 ### Grading, Mistake Review & Debug Integrity
-- [ ] **Fix blank Mistake Review on Choice Walls & Sentence Bridges** (`client/app.js`, `src/german_curriculum.ts`): `getPublicStations()` strips `correctOrder`/`correctAnswer`/`explanationDe`, and `app.js` checks nonexistent `task.correctOption`. Return safe review metadata or fall back cleanly so every mistake shows the right answer + explanation.
-- [ ] **Fix Mastery Trial grading inflation** (`client/app.js`): keep first-attempt answers separate from retried Mastery Trial answers before submitting so scores reflect real first-try accuracy instead of forcing `10/10, 3★`. Stop highlighting the correct button green during a wrong Mastery Trial retry. Do not default failed `submitCourseCompletion` network calls to `passed = true, stars = 3`.
-- [ ] **Block Debug runs from Classroom Podium** (`client/app.js`): check `!isDebugRun` in `handleFinishComplete` before calling `classroomCtrl.recordRoundFinish(...)`, and reload course when disabling debug mode mid-run.
+- [x] **Fix blank Mistake Review on Choice Walls & Sentence Bridges** (`client/app.js`, `src/german_curriculum.ts`): `getPublicStations()` strips `correctOrder`/`correctAnswer`/`explanationDe`, and `app.js` checks nonexistent `task.correctOption`. Return safe review metadata or fall back cleanly so every mistake shows the right answer + explanation.
+- [x] **Fix Mastery Trial grading inflation** (`client/app.js`): keep first-attempt answers separate from retried Mastery Trial answers before submitting so scores reflect real first-try accuracy instead of forcing `10/10, 3★`. Stop highlighting the correct button green during a wrong Mastery Trial retry. Do not default failed `submitCourseCompletion` network calls to `passed = true, stars = 3`.
+- [x] **Block Debug runs from Classroom Podium** (`client/app.js`): check `!isDebugRun` in `handleFinishComplete` before calling `classroomCtrl.recordRoundFinish(...)`, and reload course when disabling debug mode mid-run.
 
 ### Automated Verification
-- [ ] Add **2D climb tower reachability tests** and **max enemy/boss speed tests** (`<= 14 m/s`) in `src/runner_course.test.ts`.
+- [x] Add **2D climb tower reachability tests** and **max enemy/boss speed tests** (`<= 14 m/s`) in `src/runner_course.test.ts`.
 - [ ] Add regression tests for first-attempt grading and Mistake Review fallback.
 
 ---

@@ -1276,7 +1276,10 @@ class CourseBuilder {
       this.addStarRowOnSegment(atF(cp1F).x, y3, atF(cp1F).z, this.yaw, -3.0, 3.0, 3, 0);
 
       // Counter-phase bamboo shuttles heading BACK left toward the Wall-Jump Chimney
-      addPlat("j_sh1", "moving", 36.0, y3 + 4.8, 7.2, { moveAxis: "forward", moveAmp: 4.2, moveSpeed: 1.15 * spdMul, movePhase: 0 });
+      if (worldLvlIdx >= 2) {
+        addPlat("j_sh0", "moving", 50.0, y3 + 2.2, 7.6, { moveAxis: "forward", moveAmp: 3.4, moveSpeed: 1.05 * spdMul, movePhase: Math.PI * 0.5 });
+      }
+      addPlat("j_sh1", "moving", 36.0, y3 + 3.8, 7.2, { moveAxis: "forward", moveAmp: 4.2, moveSpeed: 1.15 * spdMul, movePhase: 0 });
       const isJungleIntro = this.worldOptions?.worldId === "jungle" && worldLvlIdx === 1;
       addPlat("j_crumb1", isJungleIntro ? "static" : "crumbling", 24.5, y3 + 6.2, 6.2, { collapseDelay: 0.95, respawnDelay: 2.0 });
       addPlat("j_sh2", "moving", 13.0, y3 + 7.6, 7.0, { moveAxis: "forward", moveAmp: 3.6, moveSpeed: 1.2 * spdMul, movePhase: Math.PI });
@@ -1297,21 +1300,23 @@ class CourseBuilder {
 
       // Phase 5: Upper Canopy Totem Gauntlet + TNT + Pendulum + Bounce to Summit
       const y5 = y4 + 9.4;
+      const ySummit = baseY + effectiveRise;
+      const riseToJungleSummit = Math.max(5.5, ySummit - y5);
+      const jPad3Vy = Math.ceil(Math.sqrt(2 * 29.5 * (riseToJungleSummit + 2.2)) * 10) / 10;
       const upper = addPlat("j_upper", "static", 26.0, y5, 34.0);
       addPlat("j_balc", "static", -12.0, y5, 8.2);
       addPad("j_pad2", -10.0, y5, 17.8, 20.5); // clean launch across the chimney right onto j_upper!
       this.addEnemyAt("patrol_bot", atF(18.0).x, y5, atF(18.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 5.5, speed: 1.35 * spdMul });
       this.addPendulumAt(atF(26.0).x, y5, atF(26.0).z, this.yaw, 0.3, 1.42 * spdMul);
       this.addDartTrapAt(atF(32.0).x, y5, atF(32.0).z, this.yaw, { side: -1, span: ledgeWidth + 2, phase: 0.85 });
-      this.addTntCrateAt(upper, { lateral: -2.8, forward: -8.5 });
-      addPad("j_pad3", 40.2, y5, 22.8, 12.2);
+      this.addTntCrateAt(upper, { lateral: 0, forward: -8.5 });
+      addPad("j_pad3", 40.2, y5, Math.max(22.8, jPad3Vy), 12.2);
 
       // Bonus high canopy branch
       addPlat("j_bonus", "static", 26.0, y5 + 4.2, 8.0, { colorOverride: st.alcove });
       this.addStarRowOnSegment(atF(26.0).x, y5 + 4.2, atF(26.0).z, this.yaw, -2.5, 2.5, 3, 0);
 
       // Summit Canopy Bridge leading out at F = 98
-      const ySummit = baseY + effectiveRise;
       addPlat("j_summit", "static", 62.0, ySummit, 14.0);
       addPad("j_pad4", 66.5, ySummit, 17.5, 13.0);
       addPlat("j_exit", "static", 88.0, ySummit, 20.0);
@@ -1362,15 +1367,18 @@ class CourseBuilder {
 
       // Phase 5: Crystal Summit Bridge with TNT, Icicle Storm & Super Bounce Exit
       const ySummit = baseY + effectiveRise;
+      const iBalcY = y5 + 10.6;
+      const iRise = Math.max(0.6, ySummit - iBalcY);
+      const iPadTopVy = Math.ceil(Math.sqrt(2 * 29.5 * (iRise + 2.4)) * 10) / 10;
       const crystal = addPlat("i_crys", "ice", 38.0, ySummit, 42.0, { friction: 0.16 });
-      addPlat("i_balc", "ice", -12.0, y5 + 10.6, 8.6, { friction: 0.17 });
+      addPlat("i_balc", "ice", -12.0, iBalcY, 8.6, { friction: 0.17 });
       addPlat("i_step", "ice", 5.5, ySummit - 0.8, 12.0, { friction: 0.18 });
-      addPad("i_pad_top", -9.5, y5 + 10.6, 15.8, 16.5);
+      addPad("i_pad_top", -9.5, iBalcY, Math.max(15.8, iPadTopVy), 16.5);
       this.addFallingIcicleAt(atF(26.0).x, ySummit, atF(26.0).z, this.yaw, { phase: 0.1 });
       this.addFallingIcicleAt(atF(38.0).x, ySummit, atF(38.0).z, this.yaw, { phase: 1.0 });
       this.addFallingIcicleAt(atF(50.0).x, ySummit, atF(50.0).z, this.yaw, { phase: 1.9 });
       this.addEnemyAt("roller_golem", atF(42.0).x, ySummit, atF(42.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 6.5, speed: 1.45 * spdMul });
-      this.addTntCrateAt(crystal, { lateral: 2.5, forward: -12.0 });
+      this.addTntCrateAt(crystal, { lateral: 0, forward: -12.0 });
       addPlat("i_exit", "static", 84.0, ySummit, 40.0);
       this.addStarRowOnSegment(atF(84.0).x, ySummit, atF(84.0).z, this.yaw, -8.0, 8.0, 4, 0);
     } else if (effectiveBiome === "lava_volcano") {
@@ -1425,16 +1433,19 @@ class CourseBuilder {
 
       // Phase 5: Caldera Furnace Summit Gauntlet (Spinner + Triple Flame Jets + Sweeping Laser + TNT!)
       const ySummit = baseY + effectiveRise;
+      const vBalcY = y4 + 12.4;
+      const vRise = Math.max(1.4, ySummit - vBalcY);
+      const vPadTopVy = Math.ceil(Math.sqrt(2 * 29.5 * (vRise + 2.4)) * 10) / 10;
       const furnace = addPlat("v_furn", "static", 42.0, ySummit, 46.0);
-      addPlat("v_balc", "static", -12.0, y4 + 12.4, 8.2);
+      addPlat("v_balc", "static", -12.0, vBalcY, 8.2);
       addPlat("v_step", "static", 6.5, ySummit - 0.8, 13.0);
-      addPad("v_pad_top", -9.5, y4 + 12.4, 16.5, 17.5);
+      addPad("v_pad_top", -9.5, vBalcY, Math.max(16.5, vPadTopVy), 17.5);
       this.addSpinnerAt(atF(28.0).x, ySummit, atF(28.0).z, 4.6, 1.7 * spdMul, 0.2);
       this.addFlameJetAt(atF(38.0).x, ySummit, atF(38.0).z, this.yaw, { phase: 0.0 });
       this.addFlameJetAt(atF(46.0).x, ySummit, atF(46.0).z, this.yaw, { phase: 1.1 });
       this.addFlameJetAt(atF(54.0).x, ySummit, atF(54.0).z, this.yaw, { phase: 2.2 });
       this.addLaserTrapAt(atF(48.0).x, ySummit, atF(48.0).z, this.yaw, { laserMode: "sweep", laserSpan: ledgeWidth - 1.0, laserHeight: 0.8 });
-      this.addTntCrateAt(furnace, { lateral: -2.4, forward: -14.0 });
+      this.addTntCrateAt(furnace, { lateral: 0, forward: -14.0 });
       addPlat("v_exit", "static", 88.0, ySummit, 40.0);
       this.addStarRowOnSegment(atF(88.0).x, ySummit, atF(88.0).z, this.yaw, -8.0, 8.0, 4, 0);
     } else {
@@ -1468,8 +1479,8 @@ class CourseBuilder {
       const y3 = y2 + 6.2;
       addPlat("r_cp1", "checkpoint", 74.0, y3, 12.0, { midClimbCheckpoint: true, colorOverride: st.cp });
       this.addEnemyAt("patrol_bot", atF(74.0).x, y3, atF(74.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 3.6, speed: 1.42 * spdMul });
-      addPlat("r_ss", "seesaw", 54.0, y3 + 4.4, 15.0, { tiltAmp: 0.16, tiltSpeed: 1.15 * spdMul, tiltPhase: 0.5 });
-      addPlat("r_sh", "moving", 32.0, y3 + 7.0, 7.4, { moveAxis: "forward", moveAmp: 5.2, moveSpeed: 1.3 * spdMul, movePhase: 0.8 });
+      addPlat("r_ss", "seesaw", 54.0, y3 + 3.2, 15.0, { tiltAmp: 0.16, tiltSpeed: 1.15 * spdMul, tiltPhase: 0.5 });
+      addPlat("r_sh", "moving", 32.0, y3 + 6.4, 7.4, { moveAxis: "forward", moveAmp: 5.2, moveSpeed: 1.3 * spdMul, movePhase: 0.8 });
       addPlat("r_pist", "static", 14.0, y3 + 9.2, 16.0);
       this.addPistonAt(atF(14.0).x, y3 + 9.2, atF(14.0).z, this.yaw, -1, {
         restOffset: ledgeWidth * 0.5 + 0.8,
@@ -1491,15 +1502,18 @@ class CourseBuilder {
 
       // Phase 5: Apex Temple Sanctuary (Crushing Slab + Crossfire Darts + Sweeping Laser + TNT + Golden Exit!)
       const ySummit = baseY + effectiveRise;
+      const rBalcY = y4 + 13.6;
+      const rRise = Math.max(2.0, ySummit - rBalcY);
+      const rPadTopVy = Math.ceil(Math.sqrt(2 * 29.5 * (rRise + 2.4)) * 10) / 10;
       const apex = addPlat("r_apex", "static", 44.0, ySummit, 48.0);
-      addPlat("r_balc", "static", -12.0, y4 + 13.6, 8.2);
+      addPlat("r_balc", "static", -12.0, rBalcY, 8.2);
       addPlat("r_step", "static", 7.0, ySummit - 0.8, 14.0);
-      addPad("r_pad_top", -9.5, y4 + 13.6, 16.8, 18.0);
+      addPad("r_pad_top", -9.5, rBalcY, Math.max(16.8, rPadTopVy), 18.0);
       this.addCrushingSlabAt(atF(28.0).x, ySummit, atF(28.0).z, this.yaw, { width: ledgeWidth - 0.6, length: 4.6, phase: 0.4 });
       this.addDartTrapAt(atF(38.0).x, ySummit, atF(38.0).z, this.yaw, { side: 1, span: ledgeWidth + 2, phase: 0.6 });
       this.addPendulumAt(atF(48.0).x, ySummit, atF(48.0).z, this.yaw, 0.2, 1.52 * spdMul);
       this.addLaserTrapAt(atF(56.0).x, ySummit, atF(56.0).z, this.yaw, { laserMode: "sweep", laserSpan: ledgeWidth - 1.0, laserHeight: 0.8 });
-      this.addTntCrateAt(apex, { lateral: 2.2, forward: -12.0 });
+      this.addTntCrateAt(apex, { lateral: 0, forward: -12.0 });
       addPlat("r_exit", "static", 92.0, ySummit, 40.0);
       this.addStarRowOnSegment(atF(92.0).x, ySummit, atF(92.0).z, this.yaw, -8.0, 8.0, 4, 0);
     }
@@ -2032,6 +2046,11 @@ class CourseBuilder {
       hopper_slime: { axis: "lateral" as const, span: 4.6, speed: 1.55, rad: 1.15, h: 1.55, knock: 22.5 },
       roller_golem: { axis: "forward" as const, span: 6.0, speed: 1.9, rad: 1.35, h: 2.05, knock: 27.5 },
     }[kind];
+    const rawSpeed = opts?.speed ?? defaults.speed;
+    const patrolSpan = Math.max(0.5, opts?.patrolSpan ?? defaults.span);
+    const omega = opts?.isBoss
+      ? Math.min(1.8, Math.max(0.55, rawSpeed / patrolSpan))
+      : Math.min(2.2, rawSpeed * Math.sqrt(this.speedScale));
     this.enemies.push({
       id: this.uid(opts?.isBoss ? `boss_${kind}` : kind),
       kind,
@@ -2040,8 +2059,8 @@ class CourseBuilder {
       z,
       yaw,
       patrolAxis: opts?.patrolAxis || defaults.axis,
-      patrolSpan: opts?.patrolSpan ?? defaults.span,
-      speed: (opts?.speed ?? defaults.speed) * (opts?.isBoss ? 1 : this.speedScale),
+      patrolSpan,
+      speed: omega,
       phase: opts?.phase ?? 0,
       radius: opts?.radius ?? defaults.rad,
       height: opts?.height ?? defaults.h,
@@ -3123,7 +3142,7 @@ export function buildRunnerCourse(level: number, worldOptions?: WorldCourseOptio
             gapBefore: 1.35,
             laser: false,
           });
-          b.addStarRowOnSegment(logBeam.x, logBeam.y, logBeam.z, b.yaw, 0, 0, 3, 0);
+          b.addStarRowOnSegment(logBeam.x, logBeam.y, logBeam.z, b.yaw, -4.0, 4.0, 3, 0);
         } else if (gateIdx === 3) {
           // Canopy jump-pad vault leading into a pendulum totem landing
           const padLand = b.addJumpPadVault(

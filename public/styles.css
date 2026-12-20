@@ -2155,6 +2155,10 @@ a,
   .hud-btn-text {
     display: none;
   }
+
+  .hud-settings-menu .hud-btn-text {
+    display: inline;
+  }
 }
 
 @media (max-width: 780px) {

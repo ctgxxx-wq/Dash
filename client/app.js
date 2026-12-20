@@ -868,9 +868,16 @@ function disableDebugMode() {
   clampSelectionToRealProgress();
   syncDebugUi();
   renderTitleLevelGrid();
-  if (uiState === "title") {
-    const { world, levelCfg } = getCurrentWorldAndLevel();
+  const { world, levelCfg } = getCurrentWorldAndLevel();
+  const curCourse = engine.getCurrentCourse();
+  const needsReload =
+    uiState === "title" ||
+    (curCourse && (curCourse.worldId !== world.id || curCourse.level !== levelCfg.grammarLevel));
+  if (needsReload) {
     engine.loadLevel(levelCfg.grammarLevel, buildWorldCourseOptions(world, levelCfg));
+    if (uiState !== "title") {
+      setUiState("title");
+    }
   }
   showToast(t("debugDisabledToast"), 3000);
 }
@@ -1586,8 +1593,11 @@ function renderQuestionCard() {
       .map((opt, idx) => {
         let stateCls = "";
         if (checked) {
-          if (opt === checked.correctAnswerDisplay) stateCls = "is-correct";
-          else if (opt === chosenVal && !checked.correct) stateCls = "is-wrong";
+          if (opt === checked.correctAnswerDisplay && (!isMasteryTrial || checked.correct)) {
+            stateCls = "is-correct";
+          } else if (opt === chosenVal && !checked.correct) {
+            stateCls = "is-wrong";
+          }
         }
         return `
           <button
@@ -1807,18 +1817,25 @@ function openNextMasteryTrialQuestion() {
 }
 
 async function submitGateAnswer(answerVal) {
-  if (!activeQuestion || activeQuestion.checked) return;
-  const { gateIndex, station, task, isMasteryTrial } = activeQuestion;
-  activeQuestion.lastSubmitted = answerVal;
+  if (!activeQuestion || activeQuestion.checked || activeQuestion.submitting) return;
+  const reqQuestion = activeQuestion;
+  const { gateIndex, station, task, isMasteryTrial } = reqQuestion;
+  reqQuestion.submitting = true;
+  reqQuestion.lastSubmitted = answerVal;
 
-  const res = await classroomCtrl.checkSingleTask(station.id, task.id, answerVal);
-  if (!res?.ok) return;
+  let res = null;
+  try {
+    res = await classroomCtrl.checkSingleTask(station.id, task.id, answerVal);
+  } finally {
+    reqQuestion.submitting = false;
+  }
+  if (!res?.ok || activeQuestion !== reqQuestion) return;
 
-  activeQuestion.checked = res;
+  reqQuestion.checked = res;
 
   if (isMasteryTrial) {
     if (res.correct) {
-      answersByTask[task.id] = answerVal;
+      // Preserve first-attempt answersByTask[task.id] so server grading reflects real accuracy.
       gateCorrectness[gateIndex] = true;
       unmasteredGateIndices = unmasteredGateIndices.filter((idx) => idx !== gateIndex);
       engine.setMasteryPendingCount(unmasteredGateIndices.length);
@@ -2302,10 +2319,15 @@ async function handleFinishComplete(runSummary) {
     ? null
     : await classroomCtrl.submitCourseCompletion(station.id, answersByTask);
   const ev = res?.ok ? res.evaluation : null;
-  const passed = ev ? ev.passed : true;
-  const stars = ev ? ev.stars : 3;
   const fallbackTotal = gateCorrectness.length || 10;
-  const correctCount = ev ? ev.correctCount : fallbackTotal;
+  const missedCount = new Set(mistakeHistory.map((m) => m.gateIndex)).size;
+  const fallbackCorrect = Math.max(0, fallbackTotal - missedCount);
+  const fallbackPassed = fallbackCorrect >= Math.ceil(fallbackTotal * 0.7);
+  const fallbackStars =
+    fallbackCorrect >= fallbackTotal ? 3 : fallbackCorrect >= Math.ceil(fallbackTotal * 0.8) ? 2 : fallbackPassed ? 1 : 0;
+  const passed = ev ? ev.passed : isDebugRun ? true : fallbackPassed;
+  const stars = ev ? ev.stars : isDebugRun ? 3 : fallbackStars;
+  const correctCount = ev ? ev.correctCount : isDebugRun ? fallbackTotal : fallbackCorrect;
   const totalTasks = ev ? ev.totalTasks : fallbackTotal;
   const nextStation = stations.find((s) => s.level === station.level + 1) || null;
   const snap = engine.getSnapshot();
@@ -2357,7 +2379,7 @@ async function handleFinishComplete(runSummary) {
     worldLevelName: course?.worldId ? t(levelCfg.nameKey) : null,
   };
 
-  if (inRunningClassRound && currentRoundState?.phase === "running") {
+  if (inRunningClassRound && currentRoundState?.phase === "running" && !isDebugRun) {
     finishedCurrentRoundNumber = currentRoundState.roundNumber;
     const finRes = await classroomCtrl.recordRoundFinish({
       elapsedSec: runSummary.elapsedSec,
@@ -2499,19 +2521,28 @@ const engine = createRunnerEngine(worldCanvas, {
         unmasteredGateIndices.push(gateIndex);
       }
       engine.setMasteryPendingCount(unmasteredGateIndices.length);
-      const correctDisplay = task
+      const taskCorrectDisplay = task
         ? Array.isArray(task.correctOrder)
           ? task.correctOrder.join(" ")
-          : task.correctOption || ""
-        : wall?.correctAnswer || wordSwitch?.correctOrder?.join(" ") || "";
+          : task.correctAnswer || task.correctOption || ""
+        : "";
+      const correctDisplay =
+        taskCorrectDisplay ||
+        wall?.correctAnswer ||
+        (Array.isArray(wordSwitch?.correctOrder) ? wordSwitch.correctOrder.join(" ") : "") ||
+        "";
+      const explanationDe =
+        task?.explanationDe || wall?.explanationDe || wordSwitch?.explanationDe || "";
+      const explanationEn =
+        task?.explanation || task?.explanationDe || wall?.explanationDe || wordSwitch?.explanationDe || "";
       mistakeHistory.push({
         gateIndex,
         taskId,
         promptDe: task?.promptDe || wall?.promptDe || wordSwitch?.promptDe || "",
         chosenDisplay: String(chosen ?? ""),
         correctDisplay,
-        explanationDe: task?.explanationDe || wall?.explanationDe || "",
-        explanationEn: task?.explanation || task?.explanationDe || "",
+        explanationDe,
+        explanationEn,
       });
       syncGatePips();
     }
@@ -3539,13 +3570,10 @@ const endJoystick = (e) => {
 walkJoystick?.addEventListener("pointerup", endJoystick);
 walkJoystick?.addEventListener("pointercancel", endJoystick);
 walkJoystick?.addEventListener("lostpointercapture", endJoystick);
-// Safety nets: the finger may lift outside the joystick, or the page may lose focus.
-window.addEventListener("pointerup", endJoystick, { passive: true });
-window.addEventListener("pointercancel", endJoystick, { passive: true });
+// Safety nets: only clear joystick if page loses focus or all touches end.
 window.addEventListener("touchend", (e) => {
   if (e.touches.length === 0) endJoystick();
 }, { passive: true });
-window.addEventListener("touchcancel", () => endJoystick(), { passive: true });
 window.addEventListener("blur", () => endJoystick());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) endJoystick();
@@ -3557,22 +3585,31 @@ mobileMathBtn?.addEventListener("pointerdown", (e) => {
   openMathRefillQuiz();
 });
 
+let sprintPointerId = null;
 const stopMobileSprint = (e) => {
+  if (e && sprintPointerId !== null && e.pointerId !== undefined && e.pointerId !== sprintPointerId) return;
   if (e) {
     e.preventDefault();
     e.stopPropagation();
   }
+  sprintPointerId = null;
   engine.setMobileSprint(false);
 };
 
 mobileSprintBtn?.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   e.stopPropagation();
+  sprintPointerId = e.pointerId;
+  try {
+    mobileSprintBtn.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore if pointer capture unsupported
+  }
   engine.setMobileSprint(true);
 });
 mobileSprintBtn?.addEventListener("pointerup", stopMobileSprint);
 mobileSprintBtn?.addEventListener("pointercancel", stopMobileSprint);
-mobileSprintBtn?.addEventListener("pointerleave", stopMobileSprint);
+mobileSprintBtn?.addEventListener("lostpointercapture", stopMobileSprint);
 
 mobileSlapBtn?.addEventListener("pointerdown", (e) => {
   e.preventDefault();
@@ -3580,23 +3617,45 @@ mobileSlapBtn?.addEventListener("pointerdown", (e) => {
   performLocalSlap();
 });
 
+let jumpPointerId = null;
+const stopMobileJump = (e) => {
+  if (e && jumpPointerId !== null && e.pointerId !== undefined && e.pointerId !== jumpPointerId) return;
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  jumpPointerId = null;
+  engine.releaseJump();
+};
+
 mobileJumpBtn?.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   e.stopPropagation();
+  jumpPointerId = e.pointerId;
+  try {
+    mobileJumpBtn.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore if pointer capture unsupported
+  }
   engine.triggerJump();
 });
-mobileJumpBtn?.addEventListener("pointerup", () => engine.releaseJump());
-mobileJumpBtn?.addEventListener("pointercancel", () => engine.releaseJump());
-mobileJumpBtn?.addEventListener("lostpointercapture", () => engine.releaseJump());
-mobileSprintBtn?.addEventListener("lostpointercapture", stopMobileSprint);
-window.addEventListener("pointerup", () => {
+mobileJumpBtn?.addEventListener("pointerup", stopMobileJump);
+mobileJumpBtn?.addEventListener("pointercancel", stopMobileJump);
+mobileJumpBtn?.addEventListener("lostpointercapture", stopMobileJump);
+window.addEventListener("blur", () => {
+  sprintPointerId = null;
+  jumpPointerId = null;
   engine.setMobileSprint(false);
   engine.releaseJump();
-}, { passive: true });
-window.addEventListener("pointercancel", () => {
-  engine.setMobileSprint(false);
-  engine.releaseJump();
-}, { passive: true });
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    sprintPointerId = null;
+    jumpPointerId = null;
+    engine.setMobileSprint(false);
+    engine.releaseJump();
+  }
+});
 
 // ---------------- Zoom lock (Safari / iPad) ----------------
 // iOS Safari ignores user-scalable=no, so pinch and double-tap zoom are blocked here.
@@ -3641,7 +3700,7 @@ window.visualViewport?.addEventListener("resize", resetZoomIfNeeded);
 window.addEventListener(
   "pointerdown",
   (e) => {
-    if (e.pointerType === "touch" && !sawTouchInput) {
+    if ((e.pointerType === "touch" || e.pointerType === "pen") && !sawTouchInput) {
       sawTouchInput = true;
       syncMobileControlsVisibility();
     }
