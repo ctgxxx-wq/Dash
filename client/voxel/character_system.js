@@ -247,7 +247,7 @@ function pickRandom(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-export function randomizeAppearance(keepName = true, currentName = "") {
+export function randomizeAppearance(keepName = true, currentName = "", specialSkin = "") {
   const naturalSkins = AVATAR_OPTIONS.skinColors.slice(0, 8);
   const playfulSkins = AVATAR_OPTIONS.skinColors.slice(8);
   const skin = Math.random() < 0.88 ? pickRandom(naturalSkins) : pickRandom(playfulSkins);
@@ -296,6 +296,7 @@ export function randomizeAppearance(keepName = true, currentName = "") {
     bottomStyle,
     bottomColor,
     shoeColor,
+    specialSkin,
   });
 }
 
@@ -1368,6 +1369,8 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
   let frontWheelAngle = 0;
   let smoothWheelieRx = 0;
   let smoothMotoRoll = 0;
+  let lastWaveTimer = 0;
+  let motoKickTimer = 0;
 
   function rebuildParts(cleanApp) {
     disposeObjectGeometries(torsoPivot);
@@ -1519,9 +1522,21 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
       smoothMotoRoll += (goalRoll - smoothMotoRoll) * motoBlend;
       setsnaRig.container.rotation.z = smoothMotoRoll;
 
-      // Rider shifts back slightly when popping the wheelie or slapping (foot-kick)!
-      const isMotoKick = !isTumbleMoto && (waveTimer > 0 || anim === "wave");
-      const kickPulse = isMotoKick ? Math.min(1, Math.max(0, waveTimer / 0.24)) * (0.85 + 0.15 * Math.sin(t * 24)) : 0;
+      // Rider shifts back slightly when popping the wheelie; foot-kick only on short slap pulse (0.25–0.48s),
+      // NOT on Wave/Cheer/Victory animations (2.0–3.0s) or title idle wave (0.5s).
+      const wt = Math.max(0, Number(waveTimer) || 0);
+      if (wt > lastWaveTimer + 0.05 && wt >= 0.25 && wt <= 0.48) {
+        motoKickTimer = wt;
+      } else if (wt <= 0.001) {
+        motoKickTimer = 0;
+      } else if (motoKickTimer > 0) {
+        motoKickTimer = Math.max(0, motoKickTimer - safeDt);
+      }
+      lastWaveTimer = wt;
+
+      const isMotoKick = !isTumbleMoto && motoKickTimer > 0;
+      const isMotoCelebrate = !isTumbleMoto && !isMotoKick && (wt > 0 || anim === "wave");
+      const kickPulse = isMotoKick ? Math.min(1, Math.max(0, motoKickTimer / 0.24)) * (0.85 + 0.15 * Math.sin(t * 24)) : 0;
       const kickBlend = 1 - Math.exp(-safeDt * 24);
       const goalLegLRx = isMotoKick ? -1.05 * kickPulse : 0;
       const goalLegLRz = isMotoKick ? 0.58 * kickPulse : 0;
@@ -1532,7 +1547,7 @@ export function buildCharacterAvatarRig(appearance, options = {}) {
       setsnaRig.legR.rotation.x += (goalLegRRx - setsnaRig.legR.rotation.x) * kickBlend;
       setsnaRig.legR.rotation.z += (goalLegRRz - setsnaRig.legR.rotation.z) * kickBlend;
 
-      const goalRiderTorsoRx = isMotoKick ? -0.22 : doWheelie ? -0.16 : isJumpMoto ? 0.08 : rawSpd > 0.4 ? 0.06 : 0;
+      const goalRiderTorsoRx = isMotoKick ? -0.22 : isMotoCelebrate ? -0.14 : doWheelie ? -0.16 : isJumpMoto ? 0.08 : rawSpd > 0.4 ? 0.06 : 0;
       setsnaRig.riderTorso.rotation.x += (goalRiderTorsoRx - setsnaRig.riderTorso.rotation.x) * motoBlend;
       setsnaRig.riderHead.visible = !fpMode;
       if (!fpMode) {
@@ -1870,6 +1885,30 @@ function computeNameplateHeight(app, scale = 0.145) {
   return 2.44 * ratio;
 }
 
+function mergePeerName(existingName, ...candidates) {
+  for (const c of candidates) {
+    if (typeof c === "string") {
+      const clean = sanitizeName(c);
+      if (clean) return clean;
+    }
+  }
+  return sanitizeName(existingName || "");
+}
+
+function mergePeerAppearance(existingApp, patchApp, mergedName) {
+  const base = existingApp && typeof existingApp === "object" ? { ...existingApp } : {};
+  const patch = patchApp && typeof patchApp === "object" ? patchApp : null;
+  if (patch) {
+    for (const [key, val] of Object.entries(patch)) {
+      if (val === undefined || val === null) continue;
+      if (typeof val === "string" && val.trim() === "") continue;
+      base[key] = val;
+    }
+  }
+  base.name = mergedName;
+  return sanitizeAppearance(base);
+}
+
 export class RemotePlayerManager {
   constructor(options = {}) {
     this.options = options;
@@ -1961,22 +2000,8 @@ export class RemotePlayerManager {
       typeof peerData.name === "string" ||
       typeof peerData.level === "number"
     ) {
-      const mergedName =
-        typeof peerData.name === "string"
-          ? sanitizeName(peerData.name)
-          : peerData.appearance?.name
-            ? sanitizeName(peerData.appearance.name)
-            : peer.name;
-      const mergedApp = peerData.appearance
-        ? sanitizeAppearance({
-            ...peer.appearance,
-            ...peerData.appearance,
-            name: mergedName,
-          })
-        : sanitizeAppearance({
-            ...peer.appearance,
-            name: mergedName,
-          });
+      const mergedName = mergePeerName(peer.name, peerData.name, peerData.appearance?.name);
+      const mergedApp = mergePeerAppearance(peer.appearance, peerData.appearance, mergedName);
       const mergedLevel =
         typeof peerData.level === "number" && Number.isFinite(peerData.level)
           ? Math.trunc(peerData.level)
@@ -2048,21 +2073,23 @@ export class RemotePlayerManager {
       return;
     }
 
-    if (typeof nextLevel === "number" && Number.isFinite(nextLevel)) {
+    const mergedName = mergePeerName(peer.name, nextName, nextApp?.name);
+    const nameChanged = mergedName !== peer.name;
+    const levelProvided = typeof nextLevel === "number" && Number.isFinite(nextLevel);
+    if (levelProvided) {
       peer.level = Math.trunc(nextLevel);
     }
-    if (typeof nextName === "string") {
-      peer.name = sanitizeName(nextName);
+    if (nameChanged) {
+      peer.name = mergedName;
+      if (peer.appearance) peer.appearance.name = mergedName;
     }
-    if (typeof nextName === "string" || typeof nextLevel === "number") {
+    if (nameChanged || levelProvided) {
       peer.nameplate?.userData?.setLabel?.(peer.name, peer.level || 0);
     }
     if (nextApp && typeof nextApp === "object") {
-      peer.appearance = peer.rig.setAppearance({
-        ...peer.appearance,
-        ...nextApp,
-        name: peer.name,
-      });
+      peer.appearance = peer.rig.setAppearance(
+        mergePeerAppearance(peer.appearance, nextApp, peer.name),
+      );
       if (peer.nameplate) {
         peer.nameplate.position.y = computeNameplateHeight(
           peer.appearance,

@@ -11,6 +11,7 @@ const ANGLE_DELTA_THRESHOLD = 0.025;
 const RECONNECT_MIN_MS = 1_500;
 const RECONNECT_MAX_MS = 12_000;
 const RECONNECT_BACKOFF_FACTOR = 1.8;
+// Intentional +10-50ms jitter buffer above server limits (200/250/1100/2000ms).
 const PROFILE_MIN_INTERVAL_MS = 210;
 const EMOTE_MIN_INTERVAL_MS = 260;
 const SLAP_MIN_INTERVAL_MS = 1_150;
@@ -35,9 +36,10 @@ const APPEARANCE_KEYS = [
 
 const VALID_ANIMS = new Set(["idle", "walk", "run", "jump", "ride", "sit", "wave", "tumble"]);
 const VALID_EMOTES = new Set(["wave", "jump", "cheer"]);
-const VALID_POWERS = new Set(["boost", "shield", "frost", "boing"]);
+const VALID_POWERS = new Set(["boost", "shield", "tailwind", "hint_ping", "frost", "boing"]);
 const RIDE_ID_RE = /^[a-zA-Z0-9_#-]+$/;
 const ROOM_ID_RE = /^[a-zA-Z0-9_-]+$/;
+const WORLD_LEVEL_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
 
 function stripControlChars(str) {
@@ -88,6 +90,10 @@ function normalizeClientPose(raw) {
     typeof src.level === "number" && Number.isFinite(src.level)
       ? Math.max(1, Math.min(20, Math.trunc(src.level)))
       : undefined;
+  const hasWorldLevelId = Object.prototype.hasOwnProperty.call(src, "worldLevelId");
+  const worldLevelId = hasWorldLevelId
+    ? sanitizeOptionalId(src.worldLevelId, WORLD_LEVEL_ID_RE)
+    : undefined;
 
   return {
     mode,
@@ -103,6 +109,7 @@ function normalizeClientPose(raw) {
     seat,
     room: sanitizeOptionalId(src.room, ROOM_ID_RE),
     ...(level !== undefined ? { level } : {}),
+    ...(hasWorldLevelId ? { worldLevelId } : {}),
   };
 }
 
@@ -146,7 +153,8 @@ function shouldSendPoseUpdate(nextPose, prevPose, nowMs, lastSentMs) {
     nextPose.ride !== prevPose.ride ||
     nextPose.seat !== prevPose.seat ||
     nextPose.room !== prevPose.room ||
-    nextPose.level !== prevPose.level
+    nextPose.level !== prevPose.level ||
+    nextPose.worldLevelId !== prevPose.worldLevelId
   ) {
     return true;
   }
@@ -189,6 +197,7 @@ export function createMultiplayerClient(options = {}) {
     onPeerSlap,
     onRoomSettings,
     onRoundState,
+    onFreezeState,
     onPowerEffect,
     onPeerLeave,
     onOnlineCountChange,
@@ -286,7 +295,7 @@ export function createMultiplayerClient(options = {}) {
   function resolveRoomContext() {
     const raw = getRoomContext?.();
     if (!raw || typeof raw !== "object") {
-      return { roomCode: "PUBLIC", studentId: null, level: 1 };
+      return { roomCode: "PUBLIC", studentId: null, level: 1, worldLevelId: null };
     }
     const roomCode =
       typeof raw.roomCode === "string" && /^[a-zA-Z0-9_-]{2,16}$/.test(raw.roomCode.trim())
@@ -300,7 +309,8 @@ export function createMultiplayerClient(options = {}) {
       typeof raw.level === "number" && Number.isFinite(raw.level)
         ? Math.max(1, Math.min(20, Math.trunc(raw.level)))
         : 1;
-    return { roomCode, studentId, level };
+    const worldLevelId = sanitizeOptionalId(raw.worldLevelId, WORLD_LEVEL_ID_RE);
+    return { roomCode, studentId, level, worldLevelId };
   }
 
   function resolveCurrentPose() {
@@ -312,13 +322,16 @@ export function createMultiplayerClient(options = {}) {
     const profile = resolveCurrentProfile();
     const pose = resolveCurrentPose();
     const roomCtx = resolveRoomContext();
+    const worldLevelId =
+      pose.worldLevelId !== undefined ? pose.worldLevelId : roomCtx.worldLevelId;
     const ok = safeSendJson({
       t: "hello",
-      name: profile.name,
+      ...(profile.name ? { name: profile.name } : {}),
       appearance: profile.appearance,
       roomCode: roomCtx.roomCode,
       studentId: roomCtx.studentId,
       level: roomCtx.level,
+      ...(worldLevelId !== null ? { worldLevelId } : {}),
       ...pose,
     });
     if (ok) {
@@ -358,9 +371,10 @@ export function createMultiplayerClient(options = {}) {
     const roomCtx = resolveRoomContext();
     const ok = safeSendJson({
       t: "profile",
-      name: latestProfileCache.name,
+      ...(latestProfileCache.name ? { name: latestProfileCache.name } : {}),
       appearance: latestProfileCache.appearance,
       level: roomCtx.level,
+      ...(roomCtx.worldLevelId !== null ? { worldLevelId: roomCtx.worldLevelId } : {}),
     });
     if (ok) {
       lastProfileSentAt = now;
@@ -409,6 +423,10 @@ export function createMultiplayerClient(options = {}) {
     const now = Date.now();
     if (now - lastSlapSentAt < SLAP_MIN_INTERVAL_MS) return false;
     const src = info && typeof info === "object" ? info : {};
+    const roomCtx = resolveRoomContext();
+    const slapWorldLevelId = Object.prototype.hasOwnProperty.call(src, "worldLevelId")
+      ? sanitizeOptionalId(src.worldLevelId, WORLD_LEVEL_ID_RE)
+      : roomCtx.worldLevelId;
     const ok = safeSendJson({
       t: "slap",
       x: clampRound(src.x, -900, 900, 1000, 0),
@@ -417,7 +435,11 @@ export function createMultiplayerClient(options = {}) {
       yaw: wrapYaw(src.yaw, 0),
       dirX: clampRound(src.dirX, -1, 1, 1000, 0),
       dirZ: clampRound(src.dirZ, -1, 1, 1000, -1),
-      level: typeof src.level === "number" ? Math.max(1, Math.min(20, Math.trunc(src.level))) : 1,
+      level:
+        typeof src.level === "number" && Number.isFinite(src.level)
+          ? Math.max(1, Math.min(20, Math.trunc(src.level)))
+          : roomCtx.level,
+      ...(slapWorldLevelId !== null ? { worldLevelId: slapWorldLevelId } : {}),
     });
     if (ok) {
       lastSlapSentAt = now;
@@ -651,6 +673,13 @@ export function createMultiplayerClient(options = {}) {
             serverNow: msg.serverNow || Date.now(),
           });
         }
+        if (msg.freezeState) {
+          onFreezeState?.({
+            type: "mp_freeze_state",
+            freezeState: msg.freezeState,
+            serverNow: msg.serverNow || Date.now(),
+          });
+        }
         break;
       }
       case "mp_join": {
@@ -690,6 +719,10 @@ export function createMultiplayerClient(options = {}) {
       }
       case "mp_round_state": {
         onRoundState?.(msg);
+        break;
+      }
+      case "mp_freeze_state": {
+        onFreezeState?.(msg);
         break;
       }
       case "mp_power_effect": {

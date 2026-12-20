@@ -10,11 +10,18 @@ import {
 import { checkIslandContentPolicy } from "./content_policy";
 import { sanitizePlainText } from "./security";
 import type {
+  BaumeisterBiome,
+  BaumeisterChallenge,
+  BaumeisterItem,
+  BaumeisterItemKind,
+  BaumeisterItemStats,
+  ClassroomFreezeState,
   ClassroomRoomAnalytics,
   ClassroomRoundFinisher,
   ClassroomRoundState,
   ClassroomTaskAnalyticsEntry,
   ClassroomTaskAnalyticsReportItem,
+  PublicBaumeisterChallenge,
 } from "./types";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -31,6 +38,23 @@ const LOUNGE_BONUS_MIN_INTERVAL_MS = 1_500;
 const DEFAULT_CLASS_STAR_GOAL = 30;
 const MAX_DISTRACTOR_KEYS_PER_TASK = 25;
 const MAX_DISTRACTOR_LEN = 120;
+const BAUMEISTER_PERSIST_PATH = path.resolve("/tmp/geminisland_baumeister_v1.json");
+const MAX_BAUMEISTER_CHALLENGES = 250;
+const MAX_BAUMEISTER_ITEMS = 10;
+const BAUMEISTER_TTL_MS = 1000 * 60 * 60 * 24 * 14;
+const BAUMEISTER_BIOMES = new Set<BaumeisterBiome>([
+  "beach",
+  "jungle",
+  "ice_cave",
+  "lava_volcano",
+  "ruins",
+  "meadow",
+]);
+const BAUMEISTER_KINDS = new Set<BaumeisterItemKind>([
+  "choice_wall",
+  "cloze",
+  "sentence_bridge",
+]);
 
 export interface ClassroomStudent {
   id: string;
@@ -61,6 +85,7 @@ export interface ClassroomRoom {
   classStarsEarned?: number;
   classStarGoal?: number;
   taskAnalytics?: Record<string, ClassroomTaskAnalyticsEntry>;
+  freezeState?: ClassroomFreezeState;
   round: ClassroomRoundState;
   students: Record<string, ClassroomStudent>;
 }
@@ -86,6 +111,7 @@ export interface PublicClassroomSummary {
   cooperativeMode: boolean;
   classStarsEarned: number;
   classStarGoal: number;
+  freezeState: ClassroomFreezeState;
   round: ClassroomRoundState;
   serverNow: number;
   studentCount: number;
@@ -117,6 +143,35 @@ function clampRoundLevel(raw: unknown, fallback = 1): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(1, Math.min(TOTAL_GRAMMAR_LEVELS, Math.trunc(n)));
+}
+
+function createInitialFreezeState(): ClassroomFreezeState {
+  return {
+    active: false,
+    promptDe: "",
+    promptEn: "",
+    taskId: null,
+    stationId: null,
+    note: "",
+    choices: [],
+    frozenAt: null,
+  };
+}
+
+function cloneFreezeState(state?: ClassroomFreezeState | null): ClassroomFreezeState {
+  if (!state || !state.active) {
+    return createInitialFreezeState();
+  }
+  return {
+    active: true,
+    promptDe: typeof state.promptDe === "string" ? state.promptDe : "",
+    promptEn: typeof state.promptEn === "string" ? state.promptEn : "",
+    taskId: typeof state.taskId === "string" ? state.taskId : null,
+    stationId: typeof state.stationId === "string" ? state.stationId : null,
+    note: typeof state.note === "string" ? state.note : "",
+    choices: Array.isArray(state.choices) ? state.choices.slice(0, 4) : [],
+    frozenAt: typeof state.frozenAt === "number" && Number.isFinite(state.frozenAt) ? state.frozenAt : null,
+  };
 }
 
 function createInitialRoundState(): ClassroomRoundState {
@@ -212,6 +267,7 @@ function toPublicRoom(room: ClassroomRoom): PublicClassroomSummary {
     cooperativeMode: room.cooperativeMode !== false,
     classStarsEarned: Math.max(0, Math.trunc(Number(room.classStarsEarned) || 0)),
     classStarGoal: clampClassStarGoal(room.classStarGoal, DEFAULT_CLASS_STAR_GOAL),
+    freezeState: cloneFreezeState(room.freezeState),
     round: cloneRoundState(room.round),
     serverNow: Date.now(),
     studentCount: students.length,
@@ -406,6 +462,26 @@ export class ClassroomHub {
             };
           }
         }
+        let freezeState = createInitialFreezeState();
+        if (r.freezeState && typeof r.freezeState === "object" && r.freezeState.active === true) {
+          const rf = r.freezeState as Record<string, unknown>;
+          freezeState = {
+            active: true,
+            promptDe: sanitizePlainText(rf.promptDe, 360, true),
+            promptEn: sanitizePlainText(rf.promptEn, 240, true),
+            taskId: typeof rf.taskId === "string" ? sanitizePlainText(rf.taskId, 48, true) || null : null,
+            stationId:
+              typeof rf.stationId === "string" ? sanitizePlainText(rf.stationId, 48, true) || null : null,
+            note: sanitizePlainText(rf.note, 280, true),
+            choices: Array.isArray(rf.choices)
+              ? rf.choices
+                  .map((c) => sanitizePlainText(c, 80, true))
+                  .filter(Boolean)
+                  .slice(0, 4)
+              : [],
+            frozenAt: typeof rf.frozenAt === "number" && Number.isFinite(rf.frozenAt) ? rf.frozenAt : now,
+          };
+        }
         this.rooms.set(r.code, {
           code: r.code,
           title: typeof r.title === "string" ? r.title : `Deutsch-Klasse ${r.code}`,
@@ -417,6 +493,7 @@ export class ClassroomHub {
           classStarsEarned: Math.max(0, Math.trunc(Number(r.classStarsEarned) || 0)),
           classStarGoal: clampClassStarGoal(r.classStarGoal, DEFAULT_CLASS_STAR_GOAL),
           taskAnalytics,
+          freezeState,
           round,
           students,
         });
@@ -487,6 +564,7 @@ export class ClassroomHub {
       classStarsEarned: 0,
       classStarGoal,
       taskAnalytics: {},
+      freezeState: createInitialFreezeState(),
       round,
       students: {},
     };
@@ -512,6 +590,88 @@ export class ClassroomHub {
     const room = this.rooms.get(code);
     if (!room) return null;
     return cloneRoundState(room.round);
+  }
+
+  public getFreezeState(rawCode: unknown): ClassroomFreezeState | null {
+    const code = normalizeClassCode(rawCode);
+    if (!code || code === "PUBLIC") return null;
+    const room = this.rooms.get(code);
+    if (!room) return null;
+    return cloneFreezeState(room.freezeState);
+  }
+
+  public setFreezeState(
+    rawCode: unknown,
+    rawHostToken: unknown,
+    params: {
+      active?: unknown;
+      promptDe?: unknown;
+      promptEn?: unknown;
+      taskId?: unknown;
+      stationId?: unknown;
+      note?: unknown;
+      choices?: unknown;
+    },
+  ):
+    | { ok: true; freezeState: ClassroomFreezeState; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    if (!safeCompareTokens(rawHostToken, room.hostToken)) {
+      return { ok: false, status: 403, error: "Only the classroom host can freeze or unfreeze the class." };
+    }
+    const active = params.active !== false;
+    const now = Date.now();
+    if (!active) {
+      room.freezeState = createInitialFreezeState();
+    } else {
+      const promptDe = sanitizePlainText(params.promptDe, 360, true);
+      const note = sanitizePlainText(params.note, 280, true);
+      if (!promptDe && !note) {
+        return { ok: false, status: 400, error: "promptDe or note is required when freezing the class." };
+      }
+      if (promptDe && !checkIslandContentPolicy(promptDe).allowed) {
+        return { ok: false, status: 400, error: "Freeze prompt rejected by content policy." };
+      }
+      if (note && !checkIslandContentPolicy(note).allowed) {
+        return { ok: false, status: 400, error: "Freeze note rejected by content policy." };
+      }
+      const promptEn = sanitizePlainText(params.promptEn, 240, true);
+      const taskId = typeof params.taskId === "string" ? sanitizePlainText(params.taskId, 48, true) || null : null;
+      const stationId =
+        typeof params.stationId === "string" ? sanitizePlainText(params.stationId, 48, true) || null : null;
+      const choices = Array.isArray(params.choices)
+        ? params.choices
+            .map((c) => sanitizePlainText(c, 80, true))
+            .filter(Boolean)
+            .slice(0, 4)
+        : [];
+      room.freezeState = {
+        active: true,
+        promptDe,
+        promptEn,
+        taskId,
+        stationId,
+        note,
+        choices,
+        frozenAt: now,
+      };
+    }
+
+    room.lastActivityAt = now;
+    this.saveToDisk();
+    const summary = toPublicRoom(room);
+    this.onRoomEvent?.(room.code, {
+      type: "mp_freeze_state",
+      roomCode: room.code,
+      freezeState: summary.freezeState,
+      serverNow: summary.serverNow,
+      room: summary,
+    });
+    return { ok: true, freezeState: summary.freezeState, room: summary };
   }
 
   public verifyHostToken(rawCode: unknown, rawHostToken: unknown): boolean {
@@ -1267,6 +1427,446 @@ export class ClassroomHub {
       unlockedNextLevel,
       student: pubStudent,
       room: summary,
+    };
+  }
+}
+
+function buildBaumeisterItemStats(challenge: BaumeisterChallenge): BaumeisterItemStats[] {
+  return challenge.items.map((item) => {
+    const raw = challenge.stats[item.id];
+    const attempts = Math.max(0, Math.trunc(Number(raw?.attempts) || 0));
+    const misses = Math.max(0, Math.min(attempts, Math.trunc(Number(raw?.misses) || 0)));
+    const missRatePct = attempts > 0 ? Math.round((misses / attempts) * 1000) / 10 : 0;
+    return {
+      itemId: item.id,
+      attempts,
+      misses,
+      missRatePct,
+    };
+  });
+}
+
+function toPublicBaumeisterChallenge(challenge: BaumeisterChallenge): PublicBaumeisterChallenge {
+  return {
+    code: challenge.code,
+    title: challenge.title,
+    authorName: challenge.authorName,
+    biome: challenge.biome,
+    level: challenge.level,
+    roomCode: challenge.roomCode ?? null,
+    items: challenge.items.map((item) => ({
+      ...item,
+      ...(item.choices ? { choices: [...item.choices] } : {}),
+      ...(item.correctOrder ? { correctOrder: [...item.correctOrder] } : {}),
+      ...(item.distractors ? { distractors: [...item.distractors] } : {}),
+    })),
+    createdAt: challenge.createdAt,
+    updatedAt: challenge.updatedAt,
+    totalPlays: Math.max(0, Math.trunc(Number(challenge.totalPlays) || 0)),
+    itemStats: buildBaumeisterItemStats(challenge),
+  };
+}
+
+function sanitizeBaumeisterItem(
+  raw: unknown,
+  idx: number,
+): { ok: true; item: BaumeisterItem } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: `Item ${idx + 1} must be an object.` };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawKind = typeof obj.kind === "string" ? obj.kind.trim().toLowerCase() : "";
+  if (!BAUMEISTER_KINDS.has(rawKind as BaumeisterItemKind)) {
+    return {
+      ok: false,
+      error: `Item ${idx + 1} kind must be choice_wall, cloze, or sentence_bridge.`,
+    };
+  }
+  const kind = rawKind as BaumeisterItemKind;
+  const promptDe = sanitizePlainText(obj.promptDe, 240, true);
+  if (!promptDe) {
+    return { ok: false, error: `Item ${idx + 1} requires a non-empty promptDe.` };
+  }
+  if (!checkIslandContentPolicy(promptDe).allowed) {
+    return { ok: false, error: `Item ${idx + 1} prompt rejected by content policy.` };
+  }
+
+  const rawId = typeof obj.id === "string" ? obj.id.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) : "";
+  const id = rawId || `bm-${idx + 1}`;
+  const promptEn = sanitizePlainText(obj.promptEn, 200, true);
+  const hintDe = sanitizePlainText(obj.hintDe, 240, true);
+  const explanationDe = sanitizePlainText(obj.explanationDe, 240, true);
+  if (hintDe && !checkIslandContentPolicy(hintDe).allowed) {
+    return { ok: false, error: `Item ${idx + 1} hint rejected by content policy.` };
+  }
+  if (explanationDe && !checkIslandContentPolicy(explanationDe).allowed) {
+    return { ok: false, error: `Item ${idx + 1} explanation rejected by content policy.` };
+  }
+
+  if (kind === "choice_wall") {
+    const rawChoices = Array.isArray(obj.choices) ? obj.choices : [];
+    const seen = new Set<string>();
+    const choices: string[] = [];
+    for (const c of rawChoices) {
+      const cleaned = sanitizePlainText(c, 60, true);
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      if (!checkIslandContentPolicy(cleaned).allowed) {
+        return { ok: false, error: `Item ${idx + 1} choice rejected by content policy.` };
+      }
+      seen.add(key);
+      choices.push(cleaned);
+      if (choices.length >= 4) break;
+    }
+    if (choices.length < 2) {
+      return { ok: false, error: `Item ${idx + 1} (choice_wall) needs 2 to 4 distinct choices.` };
+    }
+    const rawAnswer = sanitizePlainText(obj.answer, 60, true);
+    const matched = choices.find((c) => c.toLowerCase() === rawAnswer.toLowerCase());
+    if (!matched) {
+      return { ok: false, error: `Item ${idx + 1} (choice_wall) answer must match one of its choices.` };
+    }
+    return {
+      ok: true,
+      item: {
+        id,
+        kind,
+        promptDe,
+        ...(promptEn ? { promptEn } : {}),
+        choices,
+        answer: matched,
+        ...(hintDe ? { hintDe } : {}),
+        ...(explanationDe ? { explanationDe } : {}),
+      },
+    };
+  }
+
+  if (kind === "cloze") {
+    const answer = sanitizePlainText(obj.answer, 60, true);
+    if (!answer) {
+      return { ok: false, error: `Item ${idx + 1} (cloze) requires a non-empty answer.` };
+    }
+    if (!checkIslandContentPolicy(answer).allowed) {
+      return { ok: false, error: `Item ${idx + 1} answer rejected by content policy.` };
+    }
+    return {
+      ok: true,
+      item: {
+        id,
+        kind,
+        promptDe,
+        ...(promptEn ? { promptEn } : {}),
+        answer,
+        ...(hintDe ? { hintDe } : {}),
+        ...(explanationDe ? { explanationDe } : {}),
+      },
+    };
+  }
+
+  // sentence_bridge
+  const rawOrder = Array.isArray(obj.correctOrder) ? obj.correctOrder : [];
+  const correctOrder: string[] = [];
+  for (const tok of rawOrder) {
+    const cleaned = sanitizePlainText(tok, 40, true);
+    if (!cleaned) continue;
+    if (!checkIslandContentPolicy(cleaned).allowed) {
+      return { ok: false, error: `Item ${idx + 1} token rejected by content policy.` };
+    }
+    correctOrder.push(cleaned);
+    if (correctOrder.length >= 10) break;
+  }
+  if (correctOrder.length < 2) {
+    return { ok: false, error: `Item ${idx + 1} (sentence_bridge) needs 2 to 10 tokens in correctOrder.` };
+  }
+  const distractors: string[] = [];
+  if (Array.isArray(obj.distractors)) {
+    for (const tok of obj.distractors) {
+      const cleaned = sanitizePlainText(tok, 40, true);
+      if (!cleaned) continue;
+      if (!checkIslandContentPolicy(cleaned).allowed) continue;
+      distractors.push(cleaned);
+      if (distractors.length >= 4) break;
+    }
+  }
+  return {
+    ok: true,
+    item: {
+      id,
+      kind,
+      promptDe,
+      ...(promptEn ? { promptEn } : {}),
+      correctOrder,
+      ...(distractors.length > 0 ? { distractors } : {}),
+      ...(hintDe ? { hintDe } : {}),
+      ...(explanationDe ? { explanationDe } : {}),
+    },
+  };
+}
+
+export class BaumeisterStore {
+  private challenges = new Map<string, BaumeisterChallenge>();
+
+  constructor() {
+    this.loadFromDisk();
+  }
+
+  private generateUniqueCode(): string {
+    for (let attempt = 0; attempt < 24; attempt++) {
+      let code = "";
+      const bytes = nodeCrypto.randomBytes(6);
+      for (let i = 0; i < 6; i++) {
+        code += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+      }
+      if (!this.challenges.has(code)) return code;
+    }
+    return `BM${nodeCrypto.randomBytes(2).toString("hex").toUpperCase()}`;
+  }
+
+  private pruneExpired(): void {
+    const now = Date.now();
+    for (const [code, ch] of this.challenges.entries()) {
+      if (now - ch.updatedAt > BAUMEISTER_TTL_MS) {
+        this.challenges.delete(code);
+      }
+    }
+    while (this.challenges.size >= MAX_BAUMEISTER_CHALLENGES) {
+      let oldestCode: string | null = null;
+      let oldestTs = Infinity;
+      for (const [code, ch] of this.challenges.entries()) {
+        if (ch.updatedAt < oldestTs) {
+          oldestTs = ch.updatedAt;
+          oldestCode = code;
+        }
+      }
+      if (!oldestCode) break;
+      this.challenges.delete(oldestCode);
+    }
+  }
+
+  private loadFromDisk(): void {
+    try {
+      if (!fs.existsSync(BAUMEISTER_PERSIST_PATH)) return;
+      const raw = fs.readFileSync(BAUMEISTER_PERSIST_PATH, "utf8");
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed?.challenges)) return;
+      const now = Date.now();
+      for (const cRaw of parsed.challenges) {
+        if (!cRaw || typeof cRaw !== "object" || typeof cRaw.code !== "string") continue;
+        const code = normalizeClassCode(cRaw.code);
+        if (code.length !== 6) continue;
+        const updatedAt = Number(cRaw.updatedAt) || Number(cRaw.createdAt) || now;
+        if (now - updatedAt > BAUMEISTER_TTL_MS) continue;
+        const rawBiome = typeof cRaw.biome === "string" ? cRaw.biome : "beach";
+        const biome: BaumeisterBiome = BAUMEISTER_BIOMES.has(rawBiome as BaumeisterBiome)
+          ? (rawBiome as BaumeisterBiome)
+          : "beach";
+        const rawItems = Array.isArray(cRaw.items) ? cRaw.items.slice(0, MAX_BAUMEISTER_ITEMS) : [];
+        const items: BaumeisterItem[] = [];
+        for (let i = 0; i < rawItems.length; i++) {
+          const check = sanitizeBaumeisterItem(rawItems[i], i);
+          if (check.ok) items.push(check.item);
+        }
+        if (items.length === 0) continue;
+        const stats: Record<string, { attempts: number; misses: number }> = {};
+        if (cRaw.stats && typeof cRaw.stats === "object") {
+          for (const item of items) {
+            const st = (cRaw.stats as Record<string, Record<string, unknown>>)[item.id];
+            if (st && typeof st === "object") {
+              const attempts = Math.max(0, Math.trunc(Number(st.attempts) || 0));
+              const misses = Math.max(0, Math.min(attempts, Math.trunc(Number(st.misses) || 0)));
+              stats[item.id] = { attempts, misses };
+            }
+          }
+        }
+        this.challenges.set(code, {
+          code,
+          title: sanitizePlainText(cRaw.title, 60, true) || `Baumeister ${code}`,
+          authorName: sanitizePlainText(cRaw.authorName, 20, true) || "Baumeister",
+          biome,
+          level: clampRoundLevel(cRaw.level, 1),
+          roomCode: cRaw.roomCode ? normalizeClassCode(cRaw.roomCode) || null : null,
+          items,
+          createdAt: Number(cRaw.createdAt) || now,
+          updatedAt,
+          totalPlays: Math.max(0, Math.trunc(Number(cRaw.totalPlays) || 0)),
+          stats,
+        });
+      }
+    } catch {
+      // Ignore corrupt persistence file; continue cleanly in-memory
+    }
+  }
+
+  private saveToDisk(): void {
+    const tmpPath = `${BAUMEISTER_PERSIST_PATH}.${process.pid}.${nodeCrypto.randomBytes(6).toString("hex")}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(BAUMEISTER_PERSIST_PATH), { recursive: true });
+      const payload = JSON.stringify({
+        challenges: Array.from(this.challenges.values()),
+      });
+      fs.writeFileSync(tmpPath, payload, "utf8");
+      fs.renameSync(tmpPath, BAUMEISTER_PERSIST_PATH);
+    } catch {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Non-fatal cleanup
+      }
+    }
+  }
+
+  public createChallenge(raw: Record<string, unknown>):
+    | { ok: true; challenge: PublicBaumeisterChallenge }
+    | { ok: false; status: number; error: string } {
+    this.pruneExpired();
+    const title = sanitizePlainText(raw.title, 60, true);
+    if (!title) {
+      return { ok: false, status: 400, error: "Challenge title is required." };
+    }
+    if (!checkIslandContentPolicy(title).allowed) {
+      return { ok: false, status: 400, error: "Challenge title rejected by content policy." };
+    }
+    const authorName = sanitizePlainText(raw.authorName, 20, true) || "Baumeister";
+    if (!checkIslandContentPolicy(authorName).allowed) {
+      return { ok: false, status: 400, error: "Author name rejected by content policy." };
+    }
+    const rawBiome = typeof raw.biome === "string" ? raw.biome.trim().toLowerCase() : "beach";
+    if (!BAUMEISTER_BIOMES.has(rawBiome as BaumeisterBiome)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "biome must be one of: beach, jungle, ice_cave, lava_volcano, ruins, meadow.",
+      };
+    }
+    const biome = rawBiome as BaumeisterBiome;
+    const level = clampRoundLevel(raw.level, 1);
+    const roomCode = raw.roomCode ? normalizeClassCode(raw.roomCode) || null : null;
+
+    if (!Array.isArray(raw.items) || raw.items.length === 0) {
+      return { ok: false, status: 400, error: "Provide 1 to 10 challenge items." };
+    }
+    if (raw.items.length > MAX_BAUMEISTER_ITEMS) {
+      return { ok: false, status: 400, error: `Maximum ${MAX_BAUMEISTER_ITEMS} items per challenge.` };
+    }
+
+    const items: BaumeisterItem[] = [];
+    const seenIds = new Set<string>();
+    for (let i = 0; i < raw.items.length; i++) {
+      const checked = sanitizeBaumeisterItem(raw.items[i], i);
+      if (!checked.ok) {
+        return { ok: false, status: 400, error: checked.error };
+      }
+      let itemId = checked.item.id;
+      if (seenIds.has(itemId)) {
+        itemId = `bm-${i + 1}-${nodeCrypto.randomBytes(2).toString("hex")}`;
+      }
+      seenIds.add(itemId);
+      items.push({ ...checked.item, id: itemId });
+    }
+
+    const now = Date.now();
+    const code = this.generateUniqueCode();
+    const challenge: BaumeisterChallenge = {
+      code,
+      title,
+      authorName,
+      biome,
+      level,
+      roomCode,
+      items,
+      createdAt: now,
+      updatedAt: now,
+      totalPlays: 0,
+      stats: {},
+    };
+    this.challenges.set(code, challenge);
+    this.saveToDisk();
+    return { ok: true, challenge: toPublicBaumeisterChallenge(challenge) };
+  }
+
+  public getChallenge(rawCode: unknown): PublicBaumeisterChallenge | null {
+    const code = normalizeClassCode(rawCode);
+    if (code.length !== 6) return null;
+    const ch = this.challenges.get(code);
+    if (!ch) return null;
+    return toPublicBaumeisterChallenge(ch);
+  }
+
+  public recordStumble(
+    rawCode: unknown,
+    payload: {
+      itemId?: unknown;
+      correct?: unknown;
+      results?: unknown;
+      played?: unknown;
+    },
+  ):
+    | { ok: true; challenge: PublicBaumeisterChallenge; itemStats: BaumeisterItemStats[] }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const ch = code.length === 6 ? this.challenges.get(code) : undefined;
+    if (!ch) {
+      return { ok: false, status: 404, error: "Baumeister challenge not found." };
+    }
+    const validIds = new Set(ch.items.map((it) => it.id));
+    let updated = false;
+
+    const applyOne = (itemIdRaw: unknown, correctRaw: unknown) => {
+      if (typeof itemIdRaw !== "string") return;
+      const itemId = itemIdRaw.trim();
+      if (!validIds.has(itemId)) return;
+      if (typeof correctRaw !== "boolean") return;
+      const cur = ch.stats[itemId] || { attempts: 0, misses: 0 };
+      cur.attempts += 1;
+      if (!correctRaw) cur.misses += 1;
+      ch.stats[itemId] = cur;
+      updated = true;
+    };
+
+    if (Array.isArray(payload.results)) {
+      for (const entry of payload.results.slice(0, MAX_BAUMEISTER_ITEMS)) {
+        if (entry && typeof entry === "object") {
+          const rec = entry as Record<string, unknown>;
+          applyOne(rec.itemId, rec.correct);
+        }
+      }
+    } else if (payload.itemId !== undefined) {
+      applyOne(payload.itemId, payload.correct);
+    }
+
+    if (payload.played === true) {
+      ch.totalPlays += 1;
+      updated = true;
+    }
+
+    if (!updated) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Provide valid itemId + correct boolean, results array, or played: true.",
+      };
+    }
+
+    ch.updatedAt = Date.now();
+    this.saveToDisk();
+    const pub = toPublicBaumeisterChallenge(ch);
+    return { ok: true, challenge: pub, itemStats: pub.itemStats };
+  }
+
+  public getChallengeStats(rawCode: unknown): {
+    code: string;
+    totalPlays: number;
+    itemStats: BaumeisterItemStats[];
+  } | null {
+    const code = normalizeClassCode(rawCode);
+    if (code.length !== 6) return null;
+    const ch = this.challenges.get(code);
+    if (!ch) return null;
+    return {
+      code: ch.code,
+      totalPlays: Math.max(0, Math.trunc(Number(ch.totalPlays) || 0)),
+      itemStats: buildBaumeisterItemStats(ch),
     };
   }
 }

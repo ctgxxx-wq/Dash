@@ -128,6 +128,9 @@ const pauseTitleBtn = document.getElementById("pause-title-btn");
 
 const resultsOverlay = document.getElementById("results-overlay");
 const resultsCard = document.getElementById("results-card");
+const freezeTeachOverlay = document.getElementById("freeze-teach-overlay");
+const fehlerTresorOverlay = document.getElementById("fehler-tresor-overlay");
+const fehlerTresorCard = document.getElementById("fehler-tresor-card");
 
 // Modals
 const avatarDialog = document.getElementById("avatar-dialog");
@@ -358,6 +361,391 @@ let loungeBlitzCount = 0;
 let hostDraftDurationMin = 7;
 let hostDraftRoundLevel = 1;
 let resultsViewMode = "solo"; // "solo" | "podium" | "own_mid_round"
+
+// Wave 2: Render-cache signatures to stop innerHTML thrashing on iPad
+let lastHostRoundBarHtml = "";
+let lastLobbyWaitOverlayHtml = "";
+let lastSpectatorTopBarHtml = "";
+let lastSpectatorLoungeDockHtml = "";
+
+const EARLY_FINISHER_STORAGE_KEY = "geminisland_early_finisher_v1";
+function persistEarlyFinisherState(roomCode, roundNumber, rank) {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (!roomCode || !roundNumber) {
+      sessionStorage.removeItem(EARLY_FINISHER_STORAGE_KEY);
+      return;
+    }
+    sessionStorage.setItem(
+      EARLY_FINISHER_STORAGE_KEY,
+      JSON.stringify({ roomCode: String(roomCode), roundNumber: Number(roundNumber), rank: rank ?? null }),
+    );
+  } catch {
+    // ignore storage restrictions in Safari iframes
+  }
+}
+
+function readEarlyFinisherState(roomCode, roundNumber) {
+  try {
+    if (typeof sessionStorage === "undefined") return null;
+    const raw = sessionStorage.getItem(EARLY_FINISHER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.roomCode === String(roomCode) && Number(parsed?.roundNumber) === Number(roundNumber)) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage restrictions in Safari iframes
+  }
+  return null;
+}
+
+// Wave 3: Touch-friendly German Umlaut & ending quick-bar tokens
+const UMLAUT_QUICK_BAR_TOKENS = ["ä", "ö", "ü", "ß", "-e", "-en", "-er", "-es", "-em"];
+
+// Wave 4: Lightweight Web Speech API TTS helper for German prompts
+function isSpeechTtsAvailable() {
+  try {
+    return typeof window !== "undefined" && "speechSynthesis" in window && typeof window.SpeechSynthesisUtterance === "function";
+  } catch {
+    return false;
+  }
+}
+
+function stopGermanSpeech() {
+  try {
+    if (isSpeechTtsAvailable()) {
+      window.speechSynthesis.cancel();
+    }
+  } catch {
+    // ignore iframe/Safari speech errors
+  }
+}
+
+function speakGermanPrompt(text, rate = 1.0) {
+  if (!isSpeechTtsAvailable()) return false;
+  const clean = String(text || "").replace(/___+/g, " ... ").replace(/\s+/g, " ").trim();
+  if (!clean) return false;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new window.SpeechSynthesisUtterance(clean);
+    utter.lang = "de-DE";
+    utter.rate = Math.max(0.6, Math.min(1.3, Number(rate) || 1.0));
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    const deVoice = voices.find((v) => String(v.lang || "").toLowerCase().startsWith("de"));
+    if (deVoice) utter.voice = deVoice;
+    window.speechSynthesis.speak(utter);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Wave 4: Optional Speak-to-Unlock (Web Speech Recognition) with silent fallback
+function getSpeechRecognitionCtor() {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  } catch {
+    return null;
+  }
+}
+
+let activeSpeechRec = null;
+function startGermanSpeechRecognition(onText, onDone) {
+  const Ctor = getSpeechRecognitionCtor();
+  if (!Ctor) return false;
+  try {
+    if (activeSpeechRec) {
+      try { activeSpeechRec.abort(); } catch { /* ignore */ }
+      activeSpeechRec = null;
+    }
+    const rec = new Ctor();
+    rec.lang = "de-DE";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    activeSpeechRec = rec;
+    rec.onresult = (ev) => {
+      const transcript = ev?.results?.[0]?.[0]?.transcript || "";
+      if (transcript) onText?.(String(transcript).trim());
+    };
+    rec.onerror = () => {
+      activeSpeechRec = null;
+      onDone?.();
+    };
+    rec.onend = () => {
+      activeSpeechRec = null;
+      onDone?.();
+    };
+    rec.start();
+    return true;
+  } catch {
+    activeSpeechRec = null;
+    onDone?.();
+    return false;
+  }
+}
+
+// Wave 4: Color-coded Kasus cues
+function detectKasusCue(task, station = null) {
+  const haystack = `${task?.skillTag || ""} ${task?.promptHintDe || ""} ${task?.promptDe || ""} ${station?.topicDe || ""}`.toLowerCase();
+  if (haystack.includes("genitiv")) return { key: "genitiv", label: "Genitiv" };
+  if (haystack.includes("dativ")) return { key: "dativ", label: "Dativ" };
+  if (haystack.includes("akkusativ")) return { key: "akkusativ", label: "Akkusativ" };
+  if (haystack.includes("nominativ")) return { key: "nominativ", label: "Nominativ" };
+  return null;
+}
+
+// Wave 4: Freeze & Teach Broadcast state
+let currentFreezeState = { active: false, promptDe: "", promptEn: "", choices: [], note: "" };
+let lastFreezeRoomCode = "";
+
+function renderFreezeTeachOverlay() {
+  if (!freezeTeachOverlay) return;
+  const hostingOnly = classroomCtrl?.isHostingRoom?.() && !classroomCtrl?.isJoinedPlayer?.();
+  const shouldShow = Boolean(currentFreezeState?.active && classroomCtrl?.isInClassroom?.() && !hostingOnly);
+  freezeTeachOverlay.hidden = !shouldShow;
+  document.body.classList.toggle("is-frozen-teach", shouldShow);
+  if (!shouldShow) return;
+
+  const fs = currentFreezeState;
+  const choicesHtml =
+    Array.isArray(fs.choices) && fs.choices.length
+      ? `<div class="freeze-teach-choices">${fs.choices
+          .map((c) => `<span class="freeze-teach-choice">${escapeHtml(c)}</span>`)
+          .join("")}</div>`
+      : "";
+  freezeTeachOverlay.innerHTML = `
+    <div class="freeze-teach-card">
+      <div class="freeze-teach-eyebrow">⏸ Freeze &amp; Besprechen</div>
+      <div class="freeze-teach-prompt-de">${escapeHtml(fs.promptDe || "Schau kurz nach vorne!")}</div>
+      ${fs.promptEn ? `<div class="freeze-teach-prompt-en">${escapeHtml(fs.promptEn)}</div>` : ""}
+      ${choicesHtml}
+      ${fs.note ? `<div class="freeze-teach-note">${escapeHtml(fs.note)}</div>` : ""}
+    </div>
+  `;
+}
+
+// Wave 3: Fehler-Tresor (Leitner Spaced Repetition, Boxes 1–5) & Touch-Native Quick Drills
+const LEITNER_STORAGE_KEY = "geminisland_fehler_tresor_v1";
+const LEITNER_INTERVALS_MS = [0, 0, 12 * 3600e3, 2 * 86400e3, 5 * 86400e3, 14 * 86400e3];
+
+function loadLeitnerState() {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(LEITNER_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLeitnerState(state) {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(LEITNER_STORAGE_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // ignore iframe storage errors
+  }
+}
+
+function recordLeitnerOutcome(taskId, promptDe, answerDisplay, isCorrect) {
+  if (!taskId) return;
+  const st = loadLeitnerState();
+  const prev = st[taskId] || { box: 1, promptDe: "", answer: "", nextDue: 0 };
+  const nextBox = isCorrect ? Math.min(5, (Number(prev.box) || 1) + 1) : 1;
+  st[taskId] = {
+    box: nextBox,
+    promptDe: String(promptDe || prev.promptDe || ""),
+    answer: String(answerDisplay || prev.answer || ""),
+    nextDue: Date.now() + (LEITNER_INTERVALS_MS[nextBox] || 0),
+  };
+  saveLeitnerState(st);
+}
+
+const QUICK_SORT_DRILLS = [
+  { set: "der / die / das", lanes: ["der", "die", "das"], word: "Brücke", answer: "die", expl: "Nomen auf -e sind meistens feminin: die Brücke." },
+  { set: "der / die / das", lanes: ["der", "die", "das"], word: "Mädchen", answer: "das", expl: "Nomen auf -chen sind immer neutral: das Mädchen." },
+  { set: "der / die / das", lanes: ["der", "die", "das"], word: "Schlüssel", answer: "der", expl: "der Schlüssel ist maskulin." },
+  { set: "Akk / Dat", lanes: ["Akkusativ", "Dativ", "Nominativ"], word: "Ich helfe dem Kind.", answer: "Dativ", expl: "‚helfen‘ verlangt immer den Dativ." },
+  { set: "haben / sein", lanes: ["haben", "sein", "werden"], word: "___ nach Hause gelaufen", answer: "sein", expl: "Ortswechsel im Perfekt → ‚sein‘." },
+];
+
+const QUICK_PREP_DRILLS = [
+  { label: "auf (Wo? → Dativ)", relation: "on", promptDe: "Das Buch liegt ___ dem Tisch.", options: ["auf", "unter", "neben"], answer: "auf" },
+  { label: "unter (Wo? → Dativ)", relation: "under", promptDe: "Die Katze schläft ___ dem Stuhl.", options: ["über", "unter", "in"], answer: "unter" },
+  { label: "in (Wohin? → Akkusativ)", relation: "in", promptDe: "Der Ball rollt ___ die Kiste.", options: ["in", "neben", "auf"], answer: "in" },
+];
+
+const QUICK_DIALOGUE_DRILLS = [
+  { speakerA: "Wächter", lineA: "Warum kommst du heute zu spät?", options: ["Weil der Bus Verspätung hatte.", "Weil hatte der Bus Verspätung."], answer: "Weil der Bus Verspätung hatte.", expl: "Im weil-Nebensatz steht das konjugierte Verb am Ende." },
+  { speakerA: "Lina", lineA: "Hast du dein Heft schon gefunden?", options: ["Ja, ich habe es gefunden.", "Ja, ich es habe gefunden."], answer: "Ja, ich habe es gefunden.", expl: "Satzklammer im Perfekt: ‚habe‘ auf Pos. 2, Partizip II am Ende." },
+];
+
+let ftTab = "tresor"; // "tresor" | "sort" | "prep" | "dialogue" | "math"
+let ftIdx = 0;
+let ftFeedback = "";
+let ftSliderVal = 50;
+let ftFracSelected = new Set();
+
+function renderPrepositionSvg(relation) {
+  const ballPos =
+    relation === "on"
+      ? { cx: 110, cy: 48 }
+      : relation === "under"
+        ? { cx: 110, cy: 108 }
+        : { cx: 110, cy: 76 };
+  return `
+    <svg viewBox="0 0 220 128" width="220" height="128" role="img" aria-label="Präpositionsdiagramm">
+      <rect x="64" y="56" width="92" height="40" rx="8" fill="#cbd5e1" stroke="#334155" stroke-width="3" />
+      <circle cx="${ballPos.cx}" cy="${ballPos.cy}" r="14" fill="#f59e0b" stroke="#9a3412" stroke-width="3" />
+    </svg>
+  `;
+}
+
+function renderFehlerTresorModal() {
+  if (!fehlerTresorCard || !fehlerTresorOverlay) return;
+  const ltState = loadLeitnerState();
+  const entries = Object.entries(ltState);
+  const boxCounts = [0, 0, 0, 0, 0];
+  for (const [, v] of entries) {
+    const b = Math.max(1, Math.min(5, Number(v?.box) || 1));
+    boxCounts[b - 1] += 1;
+  }
+
+  let bodyHtml = "";
+  if (ftTab === "tresor") {
+    const due = entries.filter(([, v]) => (Number(v?.nextDue) || 0) <= Date.now());
+    const cur = due[ftIdx % Math.max(1, due.length)];
+    bodyHtml = `
+      <div class="ft-leitner-boxes">
+        ${boxCounts.map((c, i) => `<div class="ft-box-chip">Box ${i + 1}<br><span class="tabular-nums">${c}</span></div>`).join("")}
+      </div>
+      ${
+        cur
+          ? `<div class="bm-item-box">
+              <strong>${escapeHtml(cur[1].promptDe || cur[0])}</strong>
+              <div class="cl-setting-sub">Lösung: ${escapeHtml(cur[1].answer || "—")} · Box ${cur[1].box || 1}</div>
+              <div class="bm-row">
+                <button type="button" class="cl-btn cl-btn-primary" data-ft-leitner-ok="${escapeHtml(cur[0])}">Gewusst (+1 Box)</button>
+                <button type="button" class="cl-btn cl-btn-secondary" data-ft-leitner-miss="${escapeHtml(cur[0])}">Nochmal (Box 1)</button>
+              </div>
+            </div>`
+          : `<div class="cl-analytics-empty">Keine fälligen Karten im Fehler-Tresor — super!</div>`
+      }
+    `;
+  } else if (ftTab === "sort") {
+    const item = QUICK_SORT_DRILLS[ftIdx % QUICK_SORT_DRILLS.length];
+    bodyHtml = `
+      <div class="bm-item-box">
+        <div class="cl-setting-sub">${escapeHtml(item.set)}</div>
+        <strong style="font-size:1.18rem">${escapeHtml(item.word)}</strong>
+        <div class="ft-lanes-grid">
+          ${item.lanes.map((lane) => `<button type="button" class="ft-lane-btn" data-ft-sort-pick="${escapeHtml(lane)}">${escapeHtml(lane)}</button>`).join("")}
+        </div>
+        ${ftFeedback ? `<div class="cl-analytics-empty">${escapeHtml(ftFeedback)}</div>` : ""}
+        <button type="button" class="cl-btn cl-btn-ghost" data-ft-next>Nächste Karte →</button>
+      </div>
+    `;
+  } else if (ftTab === "prep") {
+    const item = QUICK_PREP_DRILLS[ftIdx % QUICK_PREP_DRILLS.length];
+    bodyHtml = `
+      <div class="bm-item-box">
+        <div class="ft-svg-wrap">${renderPrepositionSvg(item.relation)}</div>
+        <strong>${escapeHtml(item.promptDe)}</strong>
+        <div class="bm-play-choices">
+          ${item.options.map((opt) => `<button type="button" class="cl-btn cl-btn-secondary" data-ft-prep-pick="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`).join("")}
+        </div>
+        ${ftFeedback ? `<div class="cl-analytics-empty">${escapeHtml(ftFeedback)}</div>` : ""}
+        <button type="button" class="cl-btn cl-btn-ghost" data-ft-next>Weiter →</button>
+      </div>
+    `;
+  } else if (ftTab === "dialogue") {
+    const item = QUICK_DIALOGUE_DRILLS[ftIdx % QUICK_DIALOGUE_DRILLS.length];
+    bodyHtml = `
+      <div class="bm-item-box">
+        <div class="ft-dialogue">
+          <div class="ft-bubble is-a"><strong>${escapeHtml(item.speakerA)}:</strong> ${escapeHtml(item.lineA)}</div>
+          <div class="ft-bubble is-b"><strong>Du:</strong> …</div>
+        </div>
+        <div class="gr-options-grid">
+          ${item.options.map((opt) => `<button type="button" class="gr-option-btn" data-ft-dial-pick="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`).join("")}
+        </div>
+        ${ftFeedback ? `<div class="cl-analytics-empty">${escapeHtml(ftFeedback)}</div>` : ""}
+        <button type="button" class="cl-btn cl-btn-ghost" data-ft-next>Weiter →</button>
+      </div>
+    `;
+  } else {
+    // Touch-native Math Lab: Number-line slider + clickable fraction tiles (3/6 = 1/2)
+    const targetNum = 3;
+    const totalTiles = 6;
+    const tilesHtml = Array.from({ length: totalTiles }, (_, idx) => {
+      const filled = ftFracSelected.has(idx);
+      return `<button type="button" class="ft-frac-tile ${filled ? "is-filled" : ""}" data-ft-frac-tile="${idx}">${filled ? "✓" : ""}</button>`;
+    }).join("");
+    bodyHtml = `
+      <div class="bm-item-box">
+        <div class="ft-slider-wrap">
+          <strong>Zahlenstrahl: Schätze 65 auf [0–100]</strong>
+          <input type="range" min="0" max="100" step="1" value="${ftSliderVal}" data-ft-slider />
+          <div class="bm-row">
+            <span class="tabular-nums">Gewählt: <strong data-ft-slider-val>${ftSliderVal}</strong></span>
+            <button type="button" class="cl-btn cl-btn-secondary" data-ft-check-slider>Prüfen</button>
+          </div>
+        </div>
+        <div class="ft-slider-wrap">
+          <strong>Bruch-Kacheln: Markiere ${targetNum}/${totalTiles}</strong>
+          <div class="ft-fraction-grid">${tilesHtml}</div>
+          <button type="button" class="cl-btn cl-btn-primary" data-ft-check-frac>Prüfen</button>
+        </div>
+        ${ftFeedback ? `<div class="cl-analytics-empty">${escapeHtml(ftFeedback)}</div>` : ""}
+      </div>
+    `;
+  }
+
+  fehlerTresorCard.innerHTML = `
+    <div class="gr-header">
+      <div>
+        <div class="gr-level-tag">Lern-Labor</div>
+        <h2 class="gr-title">Fehler-Tresor &amp; Mini-Drills</h2>
+      </div>
+      <button type="button" class="cb-close-btn" data-ft-close aria-label="Schließen">&times;</button>
+    </div>
+    <div class="ft-tabs">
+      <button type="button" class="ft-tab-btn ${ftTab === "tresor" ? "is-active" : ""}" data-ft-tab="tresor">Fehler-Tresor</button>
+      <button type="button" class="ft-tab-btn ${ftTab === "sort" ? "is-active" : ""}" data-ft-tab="sort">3-Spuren</button>
+      <button type="button" class="ft-tab-btn ${ftTab === "prep" ? "is-active" : ""}" data-ft-tab="prep">Präpositionen</button>
+      <button type="button" class="ft-tab-btn ${ftTab === "dialogue" ? "is-active" : ""}" data-ft-tab="dialogue">Mini-Dialog</button>
+      <button type="button" class="ft-tab-btn ${ftTab === "math" ? "is-active" : ""}" data-ft-tab="math">Mathe-Labor</button>
+    </div>
+    ${bodyHtml}
+  `;
+}
+
+function openFehlerTresorModal(initialTab = "tresor") {
+  ftTab = initialTab;
+  ftFeedback = "";
+  renderFehlerTresorModal();
+  if (fehlerTresorOverlay) fehlerTresorOverlay.hidden = false;
+}
+
+function renderUmlautQuickBarHtml(quickChars = null) {
+  const chars = Array.isArray(quickChars) && quickChars.length ? quickChars : UMLAUT_QUICK_BAR_TOKENS;
+  const extraEndings = UMLAUT_QUICK_BAR_TOKENS.filter((tok) => !chars.includes(tok));
+  const combined = [...chars, ...extraEndings];
+  return `
+    <div class="gr-umlaut-bar" role="group" aria-label="Umlaute &amp; Endungen">
+      ${combined
+        .map(
+          (tok) =>
+            `<button type="button" class="gr-umlaut-btn" data-q-insert-char="${escapeHtml(tok)}">${escapeHtml(tok)}</button>`,
+        )
+        .join("")}
+    </div>
+  `;
+}
 
 // Wave 4 HUD & iPad ergonomics state
 const TOUCH_MODE_STORAGE_KEY = "geminisland_touch_controls_mode_v1";
@@ -595,6 +983,7 @@ function syncTouchModeSettingsItem() {
 function syncMobileControlsVisibility() {
   const show = uiState === "playing" && isTouchOrMobileViewport();
   mobileControls.hidden = !show;
+  document.body.classList.toggle("is-touch-controls", show);
   if (!show) resetJoystick();
 }
 
@@ -925,6 +1314,7 @@ function syncDebugJumpSelectors() {
 
 function syncDebugUi() {
   if (debugBadge) debugBadge.hidden = !debugModeActive;
+  document.body.classList.toggle("has-debug-badge", Boolean(debugModeActive));
   if (debugPanel) debugPanel.hidden = !(debugModeActive && debugPanelOpen);
   if (titleDebugBtn) titleDebugBtn.classList.toggle("is-active", debugModeActive);
   if (hudDebugBtn) hudDebugBtn.classList.toggle("is-active", debugModeActive);
@@ -1214,7 +1604,10 @@ function syncHostRoundBar() {
   const show = Boolean(hosting && uiState !== "title");
   hostRoundBar.hidden = !show;
   document.body.classList.toggle("has-host-bar", show);
-  if (!show) return;
+  if (!show) {
+    lastHostRoundBarHtml = "";
+    return;
+  }
 
   const room = latestSessionInfo.room;
   const round = currentRoundState || room.round || { phase: "lobby", roundLevel: 1, durationSec: 420 };
@@ -1231,7 +1624,7 @@ function syncHostRoundBar() {
       ? `<span class="host-bar-clock tabular-nums" data-host-bar-clock>${formatRoundClock(getRoundRemainingSec())}</span>`
       : "";
 
-  hostRoundBar.innerHTML = `
+  const nextHtml = `
     <span class="host-bar-code">${escapeHtml(room.code)} · ${room.studentCount ?? (room.students?.length || 0)}</span>
     <select class="host-bar-select" data-host-bar-level aria-label="${escapeHtml(t("roundLevelLabel"))}">${levelOpts}</select>
     <label class="host-bar-slider-wrap">
@@ -1249,8 +1642,21 @@ function syncHostRoundBar() {
         ? `<button type="button" class="host-bar-btn is-ghost" data-host-bar-lobby>${escapeHtml(t("roundLobbyBtn"))}</button>`
         : ""
     }
+    <button type="button" class="host-bar-btn ${room.freezeState?.active ? "is-freeze-active" : "is-ghost"}" data-host-bar-freeze>${escapeHtml(room.freezeState?.active ? "Fortsetzen" : "Freeze")}</button>
     <button type="button" class="host-bar-btn is-ghost" data-host-bar-roster>${escapeHtml(t("rosterPrefix", { code: room.code }))}</button>
   `;
+  // Avoid thrashing DOM/select focus while user is interacting with the host bar
+  if (lastHostRoundBarHtml !== "" && nextHtml === lastHostRoundBarHtml) return;
+  const activeEl = document.activeElement;
+  if (lastHostRoundBarHtml !== "" && activeEl && hostRoundBar.contains(activeEl)) {
+    const clockEl = hostRoundBar.querySelector("[data-host-bar-clock]");
+    if (clockEl && round.phase === "running" && round.roundEndsAt) {
+      clockEl.textContent = formatRoundClock(getRoundRemainingSec());
+    }
+    return;
+  }
+  lastHostRoundBarHtml = nextHtml;
+  hostRoundBar.innerHTML = nextHtml;
 }
 
 function renderLobbyWaitOverlay() {
@@ -1262,7 +1668,7 @@ function renderLobbyWaitOverlay() {
   const count = Math.max(mpClient?.getOnlineCount?.() || 1, room?.studentCount || room?.students?.length || 0);
   const st = stations.find((s) => s.level === (round.roundLevel || 1));
 
-  lobbyWaitOverlay.innerHTML = `
+  const nextHtml = `
     <div class="lobby-wait-card">
       <div class="cl-eyebrow">${escapeHtml(t("lobbyWaitEyebrow", { code: room?.code || "----" }))}</div>
       <h2 class="cl-title">${escapeHtml(t("lobbyWaitTitle"))}</h2>
@@ -1285,6 +1691,9 @@ function renderLobbyWaitOverlay() {
       </div>
     </div>
   `;
+  if (lastLobbyWaitOverlayHtml !== "" && nextHtml === lastLobbyWaitOverlayHtml) return;
+  lastLobbyWaitOverlayHtml = nextHtml;
+  lobbyWaitOverlay.innerHTML = nextHtml;
 }
 
 function renderSpectatorTopBar() {
@@ -1310,7 +1719,7 @@ function renderSpectatorTopBar() {
         .join("")
     : `<span class="hud-chip">${escapeHtml(t("specNoRunners"))}</span>`;
 
-  spectatorTopBar.innerHTML = `
+  const nextHtml = `
     <div class="spec-cluster">
       <span class="spec-badge">${escapeHtml(badgeText)}</span>
       <span class="hud-chip hud-round-timer tabular-nums" data-spec-round-clock>${escapeHtml(clockText)}</span>
@@ -1325,6 +1734,9 @@ function renderSpectatorTopBar() {
       <button type="button" class="ui-chip-btn" data-spec-class>${escapeHtml(t("classroomRosterBtn"))}</button>
     </div>
   `;
+  if (lastSpectatorTopBarHtml !== "" && nextHtml === lastSpectatorTopBarHtml) return;
+  lastSpectatorTopBarHtml = nextHtml;
+  spectatorTopBar.innerHTML = nextHtml;
 }
 
 function renderSpectatorLoungeDock() {
@@ -1332,6 +1744,7 @@ function renderSpectatorLoungeDock() {
   const isWarmup = uiState === "lobby_wait";
   if (uiState !== "spectating" && !(isWarmup && lobbyWarmupOpen)) {
     spectatorLoungeDock.hidden = true;
+    lastSpectatorLoungeDockHtml = "";
     return;
   }
   spectatorLoungeDock.hidden = false;
@@ -1375,7 +1788,7 @@ function renderSpectatorLoungeDock() {
     `
     : "";
 
-  spectatorLoungeDock.innerHTML = `
+  const nextHtml = `
     <div class="lounge-bar-head">
       <div class="lounge-head-left">
         <span class="lounge-title">${escapeHtml(isWarmup ? t("specBlitzWarmupTitle") : t("specBlitzTitle"))}</span>
@@ -1411,6 +1824,9 @@ function renderSpectatorLoungeDock() {
       ${powersHtml}
     </div>
   `;
+  if (lastSpectatorLoungeDockHtml !== "" && nextHtml === lastSpectatorLoungeDockHtml) return;
+  lastSpectatorLoungeDockHtml = nextHtml;
+  spectatorLoungeDock.innerHTML = nextHtml;
 }
 
 async function handleLoungeBlitzAnswer(chosen) {
@@ -1619,6 +2035,7 @@ function applyClassroomRoundState(round, serverNow = Date.now(), room = null) {
     latestSessionInfo = { ...latestSessionInfo, room };
   }
   if (!round || !classroomCtrl?.isInClassroom?.()) {
+    serverClockOffsetMs = 0; // Wave 2: reset stale clock skew when leaving classroom
     currentRoundState = null;
     if (hudRoundTimer) hudRoundTimer.hidden = true;
     syncHostRoundBar();
@@ -1637,6 +2054,7 @@ function applyClassroomRoundState(round, serverNow = Date.now(), room = null) {
     activeStartedRoundNumber = 0;
     finishedCurrentRoundNumber = 0;
     myRoundFinishRank = null;
+    persistEarlyFinisherState(null, 0, null);
     if (selectedLevel !== targetLvl) {
       selectedLevel = targetLvl;
       engine.loadLevel(targetLvl);
@@ -1656,6 +2074,7 @@ function applyClassroomRoundState(round, serverNow = Date.now(), room = null) {
     if (prevRoundNum !== round.roundNumber) {
       finishedCurrentRoundNumber = 0;
       myRoundFinishRank = null;
+      persistEarlyFinisherState(null, 0, null);
       loungeEnergy = 35;
       loungeBonusPts = 0;
       loungeFeedback = null;
@@ -1685,6 +2104,7 @@ function applyClassroomRoundState(round, serverNow = Date.now(), room = null) {
         engine.loadLevel(targetLvl);
       }
       if (uiState !== "spectating") {
+        loungeExpanded = false; // Collapse Blitz Lounge by default for teacher host
         setUiState("spectating");
       } else {
         renderSpectatorTopBar();
@@ -1694,8 +2114,18 @@ function applyClassroomRoundState(round, serverNow = Date.now(), room = null) {
       return;
     }
 
+    if (room?.code && finishedCurrentRoundNumber !== round.roundNumber) {
+      const savedFin = readEarlyFinisherState(room.code, round.roundNumber);
+      if (savedFin) {
+        finishedCurrentRoundNumber = Number(savedFin.roundNumber) || 0;
+        myRoundFinishRank = savedFin.rank ?? myRoundFinishRank;
+      }
+    }
+
     if (finishedCurrentRoundNumber === round.roundNumber) {
-      if (uiState === "spectating") {
+      if (uiState !== "spectating") {
+        setUiState("spectating");
+      } else {
         renderSpectatorTopBar();
       }
       syncHostRoundBar();
@@ -1763,6 +2193,54 @@ function renderQuestionCard() {
       })
       .join("");
     interactionHtml = `<div class="gr-options-grid">${optsHtml}</div>`;
+  } else if (task.kind === "error_spotting" && Array.isArray(task.tokens)) {
+    const chosenIdx = Number(activeQuestion.lastSubmitted);
+    const tokensHtml = task.tokens
+      .map((tok, idx) => {
+        let cls = "";
+        if (checked) {
+          if (idx === Number(task.errorIndex) && (!isMasteryTrial || checked.correct)) cls = "is-correct";
+          else if (idx === chosenIdx && !checked.correct) cls = "is-wrong";
+        }
+        return `
+          <button
+            type="button"
+            class="gr-error-token-btn ${cls}"
+            data-q-error-token="${idx}"
+            ${checked ? "disabled" : ""}
+          >${escapeHtml(tok)}</button>
+        `;
+      })
+      .join("");
+    interactionHtml = `<div class="gr-error-tokens" role="group">${tokensHtml}</div>`;
+  } else if (task.kind === "morph_cloze" || task.kind === "sentence_transform") {
+    const sourceHtml =
+      task.kind === "sentence_transform" && task.sourceSentence
+        ? `<div class="gr-transform-source">${escapeHtml(task.sourceSentence)}</div>`
+        : "";
+    const curVal = activeQuestion.textDraft ?? "";
+    interactionHtml = `
+      ${sourceHtml}
+      <form class="gr-cloze-form" data-q-cloze-form autocomplete="off">
+        <div class="gr-cloze-input-row">
+          <input
+            type="text"
+            class="gr-cloze-input"
+            data-q-cloze-input
+            value="${escapeHtml(curVal)}"
+            placeholder="${escapeHtml(task.kind === "sentence_transform" ? (task.targetHintDe || "Satz umformen…") : "Antwort eingeben…")}"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            ${checked ? "disabled" : ""}
+          />
+          <button type="submit" class="cl-btn cl-btn-primary" ${checked ? "disabled" : ""}>
+            ${escapeHtml(t("checkSentenceBtn"))}
+          </button>
+        </div>
+        ${!checked ? renderUmlautQuickBarHtml(task.quickChars) : ""}
+      </form>
+    `;
   } else {
     const selectedWords = selectedTileIndices.map((i) => task.tiles[i]);
     const builtHtml = selectedWords.length
@@ -1878,11 +2356,35 @@ function renderQuestionCard() {
       });
 
   const hintText = pickLang(task.promptHintDe || task.promptHint, task.promptHint);
+  const ttsAvailable = isSpeechTtsAvailable();
+  const micAvailable = Boolean(getSpeechRecognitionCtor()) && !checked && (task.kind === "choice" || task.kind === "morph_cloze" || task.kind === "sentence_transform");
+  const kasusCue = detectKasusCue(task, station);
+  const kasusBadgeHtml = kasusCue
+    ? `<span class="gr-kasus-badge is-${kasusCue.key}">${escapeHtml(kasusCue.label)}</span>`
+    : "";
+  const ttsRowHtml =
+    ttsAvailable || micAvailable
+      ? `
+      <div class="gr-tts-row">
+        ${
+          ttsAvailable
+            ? `<button type="button" class="gr-tts-btn" data-q-tts="0.8" aria-label="Langsam vorlesen (0,8×)">🔊 0.8×</button>
+               <button type="button" class="gr-tts-btn" data-q-tts="1.0" aria-label="Normal vorlesen (1,0×)">🔊 1.0×</button>`
+            : ""
+        }
+        ${
+          micAvailable
+            ? `<button type="button" class="gr-mic-btn" data-q-mic aria-label="Antwort sprechen">🎤 Sprechen</button>`
+            : ""
+        }
+      </div>
+    `
+      : "";
 
   questionCard.innerHTML = `
     <div class="gr-header">
       <div>
-        <div class="gr-level-tag ${isMasteryTrial ? "mastery-tag" : ""}">${escapeHtml(tagText)}</div>
+        <div class="gr-level-tag ${isMasteryTrial ? "mastery-tag" : ""}">${escapeHtml(tagText)}${kasusBadgeHtml}</div>
         <h2 class="gr-title">${escapeHtml(station.title)}</h2>
         <p class="gr-topic">${escapeHtml(pickLang(station.topicDe, station.topicEn))}</p>
         ${isMasteryTrial ? `<p class="mastery-note">${escapeHtml(t("masteryTrialNote"))}</p>` : ""}
@@ -1891,6 +2393,7 @@ function renderQuestionCard() {
 
     <div class="gr-prompt-card">
       <div class="gr-prompt-de">${promptHtml}</div>
+      ${ttsRowHtml}
       <div class="gr-hint-row">
         <button type="button" class="cl-link-btn" data-q-hint>
           ${escapeHtml(showHint ? t("grammarTipHide") : t("grammarTipShow"))}
@@ -2002,6 +2505,7 @@ async function submitGateAnswer(answerVal) {
   gateCorrectness[gateIndex] = Boolean(res.correct);
 
   if (res.correct) {
+    recordLeitnerOutcome(task.id, task.promptDe, res.correctAnswerDisplay, true);
     comboStreak += 1;
     maxComboStreak = Math.max(maxComboStreak, comboStreak);
     if (comboStreak >= 2) {
@@ -2016,6 +2520,7 @@ async function submitGateAnswer(answerVal) {
     }
     engine.setMasteryPendingCount(unmasteredGateIndices.length);
     const chosenDisplay = Array.isArray(answerVal) ? answerVal.join(" ") : String(answerVal ?? "");
+    recordLeitnerOutcome(task.id, task.promptDe, res.correctAnswerDisplay, false);
     mistakeHistory.push({
       gateIndex,
       taskId: task.id,
@@ -2036,11 +2541,13 @@ async function submitGateAnswer(answerVal) {
 
 function smashActiveGateAndResume() {
   if (!activeQuestion || !activeQuestion.checked) return;
+  stopGermanSpeech();
   if (activeQuestion.isMasteryTrial) {
     if (!activeQuestion.checked.correct) {
       activeQuestion.checked = null;
       activeQuestion.lastSubmitted = null;
       activeQuestion.selectedTileIndices = [];
+      activeQuestion.textDraft = "";
       renderQuestionCard();
       return;
     }
@@ -2444,6 +2951,9 @@ function renderResultsOverlay() {
               <button type="button" class="cl-btn cl-btn-secondary cl-btn-lg" data-res-title>
                 ${escapeHtml(t("levelSelectBtn"))}
               </button>
+              <button type="button" class="cl-btn cl-btn-ghost cl-btn-lg" data-res-open-tresor>
+                Fehler-Tresor &amp; Drills
+              </button>
             `
       }
     </div>
@@ -2536,6 +3046,11 @@ async function handleFinishComplete(runSummary) {
       stars,
     });
     myRoundFinishRank = finRes?.finisher?.rank || (currentRoundState.finishers?.length || 0) + 1;
+    persistEarlyFinisherState(
+      latestSessionInfo?.room?.code || classroomCtrl.getActiveRoom?.()?.code || "",
+      finishedCurrentRoundNumber,
+      myRoundFinishRank,
+    );
     loungeExpanded = true;
     loungeFeedback = null;
     nextLoungeBlitzQuestion();
@@ -2774,7 +3289,7 @@ const characterBuilder = createCharacterBuilderController({
       } else {
         const prog = classroomCtrl.getProgressState();
         const targetLvl = Math.min(stations.length || 7, Math.max(1, prog.unlockedLevel || 1));
-        startCourseRun(targetLvl);
+        startCourseRun(targetLvl, { useWorldTheme: false });
       }
     }
   },
@@ -2789,8 +3304,15 @@ avatarDialog?.addEventListener("close", () => {
     } else {
       const prog = classroomCtrl.getProgressState();
       const targetLvl = Math.min(stations.length || 7, Math.max(1, prog.unlockedLevel || 1));
-      startCourseRun(targetLvl);
+      startCourseRun(targetLvl, { useWorldTheme: false });
     }
+  }
+});
+
+// Ensure Teacher Host exits Title Screen properly after creating a room and closing the modal
+classroomDialog?.addEventListener("close", () => {
+  if (classroomCtrl.isInClassroom() && currentRoundState && uiState === "title") {
+    applyClassroomRoundState(currentRoundState, Date.now(), classroomCtrl.getActiveRoom());
   }
 });
 
@@ -2813,7 +3335,7 @@ const classroomCtrl = createClassroomController({
       if (classroomCtrl.isInClassroom() && currentRoundState?.phase === "lobby") {
         setUiState("lobby_wait");
       } else {
-        startCourseRun(st.level);
+        startCourseRun(st.level, { useWorldTheme: false });
       }
     }
   },
@@ -2838,7 +3360,20 @@ const classroomCtrl = createClassroomController({
   onRoundStateChanged({ round, serverNow, room }) {
     applyClassroomRoundState(round, serverNow, room);
   },
+  onFreezeStateChanged({ freezeState }) {
+    if (freezeState) {
+      currentFreezeState = freezeState;
+      renderFreezeTeachOverlay();
+    }
+  },
   onPlayerSessionChanged({ joined, hosting, student, room, reconnectRoom }) {
+    const nextCode = room?.code || "";
+    if ((!joined && !hosting) || (lastFreezeRoomCode && nextCode !== lastFreezeRoomCode)) {
+      serverClockOffsetMs = 0; // Wave 2: reset clock skew on leave/room switch
+      currentFreezeState = { active: false, promptDe: "", choices: [] };
+      renderFreezeTeachOverlay();
+    }
+    lastFreezeRoomCode = nextCode;
     latestSessionInfo = {
       joined: Boolean(joined),
       hosting: Boolean(hosting),
@@ -2925,6 +3460,9 @@ mpClient = createMultiplayerClient({
   },
   onRoundState(roundMsg) {
     classroomCtrl.handleRoundStateMessage(roundMsg);
+  },
+  onFreezeState(freezeMsg) {
+    classroomCtrl.handleFreezeStateMessage(freezeMsg);
   },
   onPowerEffect(powerMsg, selfId) {
     if (!powerMsg || !powerMsg.powerKind) return;
@@ -3228,6 +3766,13 @@ hostRoundBar?.addEventListener("click", (e) => {
     void classroomCtrl.controlRound("end");
   } else if (target.closest("[data-host-bar-lobby]")) {
     void classroomCtrl.controlRound("lobby");
+  } else if (target.closest("[data-host-bar-freeze]")) {
+    const isFrozen = Boolean(currentFreezeState?.active);
+    void classroomCtrl.setFreezeState(
+      isFrozen
+        ? { active: false }
+        : { active: true, promptDe: "Kurze Pause: Wir besprechen die Aufgabe gemeinsam." },
+    );
   } else if (target.closest("[data-host-bar-roster]")) {
     classroomCtrl.openClassroomDialog("host");
   }
@@ -3347,7 +3892,7 @@ resumeBtn?.addEventListener("click", () => {
 });
 
 pauseRestartBtn?.addEventListener("click", () => {
-  startCourseRun(selectedLevel);
+  startCourseRun(selectedLevel, { useWorldTheme: Boolean(engine.getCurrentCourse()?.worldId) });
 });
 
 pauseAvatarBtn?.addEventListener("click", () => {
@@ -3370,6 +3915,72 @@ questionCard?.addEventListener("click", (e) => {
   if (target.closest("[data-q-hint]") && activeQuestion) {
     activeQuestion.showHint = !activeQuestion.showHint;
     renderQuestionCard();
+    return;
+  }
+
+  const ttsBtn = target.closest("[data-q-tts]");
+  if (ttsBtn && activeQuestion?.task) {
+    const rate = Number(ttsBtn.getAttribute("data-q-tts")) || 1.0;
+    const spokenText =
+      activeQuestion.task.sourceSentence ||
+      activeQuestion.task.promptDe ||
+      "";
+    speakGermanPrompt(spokenText, rate);
+    return;
+  }
+
+  const micBtn = target.closest("[data-q-mic]");
+  if (micBtn && activeQuestion?.task && !activeQuestion.checked) {
+    micBtn.classList.add("is-listening");
+    const started = startGermanSpeechRecognition(
+      (spoken) => {
+        const lower = spoken.toLowerCase();
+        if (activeQuestion.task.kind === "choice" && Array.isArray(activeQuestion.task.options)) {
+          const match = activeQuestion.task.options.find(
+            (opt) => lower.includes(String(opt).toLowerCase()) || String(opt).toLowerCase() === lower,
+          );
+          if (match) void submitGateAnswer(match);
+          else showToast(`Gehört: "${spoken}"`, 2200);
+        } else {
+          const input = questionCard.querySelector("[data-q-cloze-input]");
+          if (input instanceof HTMLInputElement) {
+            input.value = spoken;
+            activeQuestion.textDraft = spoken;
+          }
+        }
+      },
+      () => micBtn.classList.remove("is-listening"),
+    );
+    if (!started) micBtn.classList.remove("is-listening");
+    return;
+  }
+
+  const insertBtn = target.closest("[data-q-insert-char]");
+  if (insertBtn && activeQuestion && !activeQuestion.checked) {
+    const rawTok = insertBtn.getAttribute("data-q-insert-char") || "";
+    const toInsert = rawTok.startsWith("-") ? rawTok.slice(1) : rawTok;
+    const input = questionCard.querySelector("[data-q-cloze-input]");
+    if (input instanceof HTMLInputElement) {
+      const start = input.selectionStart ?? input.value.length;
+      const end = input.selectionEnd ?? input.value.length;
+      const nextVal = input.value.slice(0, start) + toInsert + input.value.slice(end);
+      input.value = nextVal;
+      activeQuestion.textDraft = nextVal;
+      input.focus();
+      const caret = start + toInsert.length;
+      try {
+        input.setSelectionRange(caret, caret);
+      } catch {
+        // ignore selection issues on Safari
+      }
+    }
+    return;
+  }
+
+  const errTokBtn = target.closest("[data-q-error-token]");
+  if (errTokBtn && activeQuestion && !activeQuestion.checked) {
+    const idx = Number(errTokBtn.getAttribute("data-q-error-token"));
+    if (Number.isInteger(idx)) void submitGateAnswer(idx);
     return;
   }
 
@@ -3423,6 +4034,25 @@ questionCard?.addEventListener("click", (e) => {
   if (target.closest("[data-q-smash]")) {
     smashActiveGateAndResume();
   }
+});
+
+questionCard?.addEventListener("input", (e) => {
+  const target = e.target;
+  if (target instanceof HTMLInputElement && target.hasAttribute("data-q-cloze-input") && activeQuestion) {
+    activeQuestion.textDraft = target.value;
+  }
+});
+
+questionCard?.addEventListener("submit", (e) => {
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement) || !form.hasAttribute("data-q-cloze-form")) return;
+  e.preventDefault();
+  if (!activeQuestion || activeQuestion.checked) return;
+  const input = form.querySelector("[data-q-cloze-input]");
+  const val = input instanceof HTMLInputElement ? input.value.trim() : "";
+  if (!val) return;
+  activeQuestion.textDraft = val;
+  void submitGateAnswer(val);
 });
 
 let lastMathTouchMs = 0;
@@ -3516,17 +4146,102 @@ resultsCard?.addEventListener("click", (e) => {
   if (nextBtn) {
     const nextLvl = Number(nextBtn.getAttribute("data-res-next"));
     if (Number.isInteger(nextLvl)) {
-      startCourseRun(nextLvl);
+      startCourseRun(nextLvl, { useWorldTheme: false });
       return;
     }
   }
   if (target.closest("[data-res-retry]")) {
-    startCourseRun(selectedLevel);
+    startCourseRun(selectedLevel, { useWorldTheme: Boolean(engine.getCurrentCourse()?.worldId) });
+    return;
+  }
+  if (target.closest("[data-res-open-tresor]")) {
+    openFehlerTresorModal("tresor");
     return;
   }
   if (target.closest("[data-res-title]")) {
     renderTitleLevelGrid();
     setUiState("title");
+  }
+});
+
+fehlerTresorCard?.addEventListener("click", (e) => {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  if (target.closest("[data-ft-close]")) {
+    if (fehlerTresorOverlay) fehlerTresorOverlay.hidden = true;
+    return;
+  }
+  const tabBtn = target.closest("[data-ft-tab]");
+  if (tabBtn) {
+    ftTab = tabBtn.getAttribute("data-ft-tab") || "tresor";
+    ftFeedback = "";
+    renderFehlerTresorModal();
+    return;
+  }
+  if (target.closest("[data-ft-next]")) {
+    ftIdx += 1;
+    ftFeedback = "";
+    renderFehlerTresorModal();
+    return;
+  }
+  const okId = target.closest("[data-ft-leitner-ok]")?.getAttribute("data-ft-leitner-ok");
+  if (okId) {
+    recordLeitnerOutcome(okId, "", "", true);
+    renderFehlerTresorModal();
+    return;
+  }
+  const missId = target.closest("[data-ft-leitner-miss]")?.getAttribute("data-ft-leitner-miss");
+  if (missId) {
+    recordLeitnerOutcome(missId, "", "", false);
+    renderFehlerTresorModal();
+    return;
+  }
+  const sortPick = target.closest("[data-ft-sort-pick]")?.getAttribute("data-ft-sort-pick");
+  if (sortPick) {
+    const item = QUICK_SORT_DRILLS[ftIdx % QUICK_SORT_DRILLS.length];
+    ftFeedback = sortPick === item.answer ? `Richtig! ${item.expl}` : `Lösung: ${item.answer} · ${item.expl}`;
+    renderFehlerTresorModal();
+    return;
+  }
+  const prepPick = target.closest("[data-ft-prep-pick]")?.getAttribute("data-ft-prep-pick");
+  if (prepPick) {
+    const item = QUICK_PREP_DRILLS[ftIdx % QUICK_PREP_DRILLS.length];
+    ftFeedback = prepPick === item.answer ? "Richtig!" : `Lösung: ${item.answer}`;
+    renderFehlerTresorModal();
+    return;
+  }
+  const dialPick = target.closest("[data-ft-dial-pick]")?.getAttribute("data-ft-dial-pick");
+  if (dialPick) {
+    const item = QUICK_DIALOGUE_DRILLS[ftIdx % QUICK_DIALOGUE_DRILLS.length];
+    ftFeedback = dialPick === item.answer ? `Richtig! ${item.expl}` : `Lösung: ${item.answer} · ${item.expl}`;
+    renderFehlerTresorModal();
+    return;
+  }
+  const fracBtn = target.closest("[data-ft-frac-tile]");
+  if (fracBtn) {
+    const idx = Number(fracBtn.getAttribute("data-ft-frac-tile"));
+    if (ftFracSelected.has(idx)) ftFracSelected.delete(idx);
+    else ftFracSelected.add(idx);
+    renderFehlerTresorModal();
+    return;
+  }
+  if (target.closest("[data-ft-check-slider]")) {
+    ftFeedback = Math.abs(ftSliderVal - 65) <= 6 ? "Super geschätzt!" : `Knapp daneben — Ziel ist 65 (du: ${ftSliderVal}).`;
+    renderFehlerTresorModal();
+    return;
+  }
+  if (target.closest("[data-ft-check-frac]")) {
+    ftFeedback = ftFracSelected.size === 3 ? "Richtig! 3/6 = 1/2!" : `Markiert: ${ftFracSelected.size}/6 — Ziel sind 3 Kacheln.`;
+    renderFehlerTresorModal();
+  }
+});
+
+fehlerTresorCard?.addEventListener("input", (e) => {
+  const el = e.target;
+  if (el instanceof HTMLInputElement && el.hasAttribute("data-ft-slider")) {
+    ftSliderVal = Number(el.value) || 0;
+    const lbl = fehlerTresorCard.querySelector("[data-ft-slider-val]");
+    if (lbl) lbl.textContent = String(ftSliderVal);
   }
 });
 

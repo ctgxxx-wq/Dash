@@ -335,3 +335,97 @@ export function generateMathChallenge(
   };
 }
 
+export interface NumberLineChallenge {
+  id: string;
+  mode: "estimate";
+  promptDe: string;
+  min: number;
+  max: number;
+  target: number;
+  tolerance: number;
+  hintDe: string;
+}
+
+export function generateNumberLineChallenge(level = 1): NumberLineChallenge {
+  const lvl = Math.max(1, Math.min(7, Math.trunc(Number.isFinite(level) ? level : 1)));
+  let min = 0;
+  let max = 100;
+  let target = 50;
+  let tolerance = 10;
+  let promptDe = "";
+  let hintDe = "";
+
+  if (lvl <= 2) {
+    min = 0;
+    max = 100;
+    const a = randInt(15, 55);
+    const b = randInt(10, 35);
+    target = a + b;
+    tolerance = 10;
+    promptDe = `Schätze auf dem Zahlenstrahl: ${a} + ${b}`;
+    hintDe = "Orientiere dich an der Mitte (50) und runde zuerst auf Zehner.";
+  } else if (lvl <= 4) {
+    min = 0;
+    max = 200;
+    const a = randInt(6, 14);
+    const b = randInt(7, 12);
+    target = a * b;
+    tolerance = 16;
+    promptDe = `Wo liegt ungefähr ${a} × ${b} auf dem Zahlenstrahl?`;
+    hintDe = `Vergleiche mit 10 × ${b} = ${10 * b}.`;
+  } else {
+    min = 0;
+    max = 500;
+    const a = randInt(12, 24);
+    const b = randInt(11, 18);
+    target = a * b;
+    tolerance = 30;
+    promptDe = `Schätze die Strecke: ${a} m/s × ${b} s`;
+    hintDe = `Rechne grob ${Math.round(a / 5) * 5} × ${b} oder ${a} × 10 + Rest.`;
+  }
+
+  return {
+    id: makeChallengeId("nl"),
+    mode: "estimate",
+    promptDe,
+    min,
+    max,
+    target,
+    tolerance,
+    hintDe,
+  };
+}
+
+export interface FractionTileChallenge {
+  id: string;
+  mode: "fraction";
+  promptDe: string;
+  denominator: number;
+  numerator: number;
+  totalTiles: number;
+  hintDe: string;
+}
+
+export function generateFractionTileChallenge(level = 1): FractionTileChallenge {
+  const lvl = Math.max(1, Math.min(7, Math.trunc(Number.isFinite(level) ? level : 1)));
+  const pool = lvl <= 2 ? [2, 4] : lvl <= 4 ? [3, 4, 5, 6] : [4, 5, 6, 8];
+  const denominator = pool[randInt(0, pool.length - 1)];
+  const numerator = randInt(1, Math.max(1, denominator - 1));
+  const multiplier = lvl <= 2 ? 1 : randInt(1, 2);
+  const totalTiles = denominator * multiplier;
+  const requiredTiles = numerator * multiplier;
+
+  return {
+    id: makeChallengeId("frac"),
+    mode: "fraction",
+    promptDe: `Tippe genau ${numerator}/${denominator} der Kacheln an!`,
+    denominator,
+    numerator,
+    totalTiles,
+    hintDe:
+      multiplier === 1
+        ? `Teile die ${totalTiles} Kacheln in ${denominator} gleiche Teile und wähle ${numerator} davon.`
+        : `${numerator}/${denominator} von ${totalTiles} Kacheln entspricht ${requiredTiles} Kacheln.`,
+  };
+}
+

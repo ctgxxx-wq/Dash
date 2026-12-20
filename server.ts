@@ -5,14 +5,16 @@ import stream from "node:stream";
 import url from "node:url";
 import { GoogleGenAI, Type } from "@google/genai";
 import { createServer as createViteServer } from "vite";
-import { ClassroomHub } from "./src/classroom_hub";
+import { BaumeisterStore, ClassroomHub } from "./src/classroom_hub";
 import { checkIslandContentPolicy } from "./src/content_policy";
 import { type AppEnv, resolveRuntimeEnv } from "./src/env_types";
 import { extractJsonObject } from "./src/gemini_models";
 import {
   evaluateStationSubmission,
   evaluateTaskAnswer,
+  evaluateWorldTaskAnswer,
   getPublicStations,
+  getPublicWorldLevelStation,
 } from "./src/german_curriculum";
 import { resolveWorldLiveFeeds } from "./src/live_feeds";
 import { chooseMoveWithGeminiFlashLite, validateMinigameRequest } from "./src/minigame_ai";
@@ -108,6 +110,42 @@ function allowPackGeneration(ipHash: string): boolean {
     return true;
   }
   if (cur.count >= 12) return false;
+  cur.count++;
+  return true;
+}
+
+const baumeisterCreateBuckets = new Map<string, { windowStart: number; count: number }>();
+function allowBaumeisterCreate(ipHash: string): boolean {
+  const now = Date.now();
+  if (baumeisterCreateBuckets.size > 1024) {
+    for (const [k, b] of baumeisterCreateBuckets.entries()) {
+      if (now - b.windowStart > 60_000) baumeisterCreateBuckets.delete(k);
+    }
+  }
+  const cur = baumeisterCreateBuckets.get(ipHash);
+  if (!cur || now - cur.windowStart > 60_000) {
+    baumeisterCreateBuckets.set(ipHash, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (cur.count >= 15) return false;
+  cur.count++;
+  return true;
+}
+
+const baumeisterRecordBuckets = new Map<string, { windowStart: number; count: number }>();
+function allowBaumeisterRecord(ipHash: string): boolean {
+  const now = Date.now();
+  if (baumeisterRecordBuckets.size > 1024) {
+    for (const [k, b] of baumeisterRecordBuckets.entries()) {
+      if (now - b.windowStart > 60_000) baumeisterRecordBuckets.delete(k);
+    }
+  }
+  const cur = baumeisterRecordBuckets.get(ipHash);
+  if (!cur || now - cur.windowStart > 60_000) {
+    baumeisterRecordBuckets.set(ipHash, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (cur.count >= 60) return false;
   cur.count++;
   return true;
 }
@@ -248,6 +286,7 @@ export async function startServer(customPort?: number) {
   const mpHub = new MultiplayerHub({
     isSlapEnabled: (code) => (classroomHubRef ? classroomHubRef.isSlapEnabled(code) : true),
     getRoomRoundState: (code) => (classroomHubRef ? classroomHubRef.getRoundState(code) : null),
+    getRoomFreezeState: (code) => (classroomHubRef ? classroomHubRef.getFreezeState(code) : null),
   });
   const classroomHub = new ClassroomHub({
     onRoomEvent: (code, payload) => {
@@ -255,6 +294,7 @@ export async function startServer(customPort?: number) {
     },
   });
   classroomHubRef = classroomHub;
+  const baumeisterStore = new BaumeisterStore();
 
   const worldStore = new WorldStore({
     getEnv: () => resolveRuntimeEnv(),
@@ -542,6 +582,23 @@ export async function startServer(customPort?: number) {
         if (request.method !== "GET") {
           return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
         }
+        const rawWorldLevelId = sanitizePlainText(url.searchParams.get("worldLevelId") ?? "", 32, true);
+        const worldLevelId = /^[a-zA-Z0-9_-]{1,32}$/.test(rawWorldLevelId) ? rawWorldLevelId : "";
+        if (worldLevelId) {
+          const rawLvl = Number(url.searchParams.get("level"));
+          const fallbackLevel = Number.isFinite(rawLvl)
+            ? Math.max(1, Math.min(7, Math.trunc(rawLvl)))
+            : 1;
+          return jsonResponse(
+            request,
+            {
+              ok: true,
+              stations: getPublicStations(),
+              worldStation: getPublicWorldLevelStation(worldLevelId, fallbackLevel),
+            },
+            200,
+          );
+        }
         return jsonResponse(request, { ok: true, stations: getPublicStations() }, 200);
       }
 
@@ -559,7 +616,21 @@ export async function startServer(customPort?: number) {
         }
         const stationId = sanitizePlainText(parsedBody.data.stationId, 48, true);
         const taskId = sanitizePlainText(parsedBody.data.taskId, 48, true);
-        const res = evaluateTaskAnswer(stationId, taskId, parsedBody.data.answer);
+        const rawWorldLevelId = sanitizePlainText(parsedBody.data.worldLevelId, 32, true);
+        const worldLevelId = /^[a-zA-Z0-9_-]{1,32}$/.test(rawWorldLevelId) ? rawWorldLevelId : "";
+        let res;
+        if (worldLevelId) {
+          const rawLvl = Number(parsedBody.data.level);
+          const inferredLvl = Number.isFinite(rawLvl)
+            ? Math.max(1, Math.min(7, Math.trunc(rawLvl)))
+            : (() => {
+                const m = stationId.match(/(\d+)/);
+                return m ? Math.max(1, Math.min(7, Math.trunc(Number(m[1])))) : 1;
+              })();
+          res = evaluateWorldTaskAnswer(worldLevelId, inferredLvl, taskId, parsedBody.data.answer);
+        } else {
+          res = evaluateTaskAnswer(stationId, taskId, parsedBody.data.answer);
+        }
         if (!res.ok) {
           return jsonResponse(request, { ok: false, error: res.error }, 404);
         }
@@ -1048,6 +1119,136 @@ export async function startServer(customPort?: number) {
         );
       }
 
+      if (url.pathname === "/api/baumeister" || url.pathname.startsWith("/api/baumeister/")) {
+        const subPath =
+          url.pathname === "/api/baumeister"
+            ? ""
+            : url.pathname.slice("/api/baumeister/".length);
+        const segments = subPath ? subPath.split("/").filter(Boolean) : [];
+        const rawCode = segments[0] || "";
+        const subAction = segments[1] || "";
+
+        if (!rawCode) {
+          if (request.method !== "POST") {
+            return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+          }
+          const csrfErr = verifyMutationSecurity(request);
+          if (csrfErr) {
+            return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+          }
+          const id = await resolveVisitorIdentity(request, env, remoteAddress);
+          if (!allowBaumeisterCreate(id.ipHash)) {
+            return jsonResponse(request, { ok: false, error: "Rate limited." }, 429);
+          }
+          const parsedBody = await readBoundedJsonBody(request, 24_576);
+          if (!parsedBody.ok) {
+            return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+          }
+          const created = baumeisterStore.createChallenge(parsedBody.data);
+          if (!created.ok) {
+            return jsonResponse(request, { ok: false, error: created.error }, created.status);
+          }
+          return jsonResponse(request, created, 201);
+        }
+
+        if (!subAction) {
+          if (request.method !== "GET") {
+            return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+          }
+          const challenge = baumeisterStore.getChallenge(rawCode);
+          if (!challenge) {
+            return jsonResponse(request, { ok: false, error: "Baumeister challenge not found." }, 404);
+          }
+          return jsonResponse(request, { ok: true, challenge }, 200);
+        }
+
+        if (subAction === "stats") {
+          if (request.method !== "GET") {
+            return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+          }
+          const stats = baumeisterStore.getChallengeStats(rawCode);
+          if (!stats) {
+            return jsonResponse(request, { ok: false, error: "Baumeister challenge not found." }, 404);
+          }
+          return jsonResponse(request, { ok: true, ...stats }, 200);
+        }
+
+        if (subAction === "stumble") {
+          if (request.method !== "POST") {
+            return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+          }
+          const csrfErr = verifyMutationSecurity(request);
+          if (csrfErr) {
+            return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+          }
+          const id = await resolveVisitorIdentity(request, env, remoteAddress);
+          if (!allowBaumeisterRecord(id.ipHash)) {
+            return jsonResponse(request, { ok: false, error: "Rate limited." }, 429);
+          }
+          const parsedBody = await readBoundedJsonBody(request, 8_192);
+          if (!parsedBody.ok) {
+            return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+          }
+          const recorded = baumeisterStore.recordStumble(rawCode, {
+            itemId: parsedBody.data.itemId,
+            correct: parsedBody.data.correct,
+            results: parsedBody.data.results,
+            played: parsedBody.data.played,
+          });
+          if (!recorded.ok) {
+            return jsonResponse(request, { ok: false, error: recorded.error }, recorded.status);
+          }
+          return jsonResponse(request, recorded, 200);
+        }
+
+        return jsonResponse(request, { ok: false, error: "Not found." }, 404);
+      }
+
+      if (url.pathname === "/api/classroom/freeze") {
+        if (request.method !== "POST") {
+          return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+        }
+        const csrfErr = verifyMutationSecurity(request);
+        if (csrfErr) {
+          return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+        }
+        const parsedBody = await readBoundedJsonBody(request, 8_192);
+        if (!parsedBody.ok) {
+          return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+        }
+        const body = parsedBody.data;
+        const cookieSess = verifyClassroomSessionCookie(request, env);
+        const rawCode =
+          typeof body.code === "string" && body.code.trim()
+            ? body.code
+            : url.searchParams.get("code") || cookieSess?.code || "";
+        const cleanCode = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (!cleanCode) {
+          return jsonResponse(request, { ok: false, error: "Room code is required." }, 400);
+        }
+        const cookieHostTok =
+          cookieSess && cookieSess.code === cleanCode ? cookieSess.hostToken : undefined;
+        const hostToken =
+          extractBearerToken(request) ||
+          (typeof body.hostToken === "string" ? body.hostToken : "") ||
+          request.headers.get("x-host-token") ||
+          cookieHostTok ||
+          "";
+        const freezeRes = classroomHub.setFreezeState(cleanCode, hostToken, {
+          active: body.active,
+          promptDe: body.promptDe,
+          promptEn: body.promptEn,
+          taskId: body.taskId,
+          stationId: body.stationId,
+          note: body.note,
+          choices: body.choices,
+        });
+        if (!freezeRes.ok) {
+          return jsonResponse(request, { ok: false, error: freezeRes.error }, freezeRes.status);
+        }
+        return jsonResponse(request, freezeRes, 200);
+      }
+
       if (url.pathname === "/api/classroom" || url.pathname.startsWith("/api/classroom/")) {
         const subPath = url.pathname === "/api/classroom"
           ? ""
@@ -1223,6 +1424,44 @@ export async function startServer(customPort?: number) {
             return jsonResponse(request, { ok: false, error: updRes.error }, updRes.status);
           }
           return jsonResponse(request, updRes, 200);
+        }
+
+        if (action === "freeze") {
+          if (request.method !== "POST") {
+            return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+          }
+          const csrfErr = verifyMutationSecurity(request);
+          if (csrfErr) {
+            return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+          }
+          const parsedBody = await readBoundedJsonBody(request, 8_192);
+          if (!parsedBody.ok) {
+            return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+          }
+          const body = parsedBody.data;
+          const cookieSess = verifyClassroomSessionCookie(request, env);
+          const cleanCode = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+          const cookieHostTok =
+            cookieSess && cookieSess.code === cleanCode ? cookieSess.hostToken : undefined;
+          const hostToken =
+            extractBearerToken(request) ||
+            (typeof body.hostToken === "string" ? body.hostToken : "") ||
+            request.headers.get("x-host-token") ||
+            cookieHostTok ||
+            "";
+          const freezeRes = classroomHub.setFreezeState(rawCode, hostToken, {
+            active: body.active,
+            promptDe: body.promptDe,
+            promptEn: body.promptEn,
+            taskId: body.taskId,
+            stationId: body.stationId,
+            note: body.note,
+            choices: body.choices,
+          });
+          if (!freezeRes.ok) {
+            return jsonResponse(request, { ok: false, error: freezeRes.error }, freezeRes.status);
+          }
+          return jsonResponse(request, freezeRes, 200);
         }
 
         if (action === "settings") {

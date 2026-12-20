@@ -1920,6 +1920,19 @@ a,
   gap: 3px;
 }
 
+body.has-debug-badge .vocab-banner {
+  bottom: max(68px, calc(env(safe-area-inset-bottom, 0px) + 68px));
+}
+
+body[data-state="playing"] .vocab-banner {
+  bottom: auto;
+  top: max(136px, calc(env(safe-area-inset-top, 12px) + 124px));
+}
+
+body.has-host-bar[data-state="playing"] .vocab-banner {
+  top: max(186px, calc(env(safe-area-inset-top, 12px) + 174px));
+}
+
 .vocab-banner-eyebrow {
   font-size: 0.68rem;
   font-weight: 800;
@@ -3003,7 +3016,7 @@ body.has-host-bar .spectator-top-bar {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-@media (max-width: 780px) {
+@media (max-width: 768px) {
   .world-level-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -3068,6 +3081,15 @@ body.has-host-bar .spectator-top-bar {
   font-size: 0.76rem;
   font-weight: 820;
   letter-spacing: 0.04em;
+}
+
+body.is-touch-controls[data-state="playing"] .debug-badge {
+  bottom: auto;
+  top: calc(env(safe-area-inset-top, 0px) + 74px);
+}
+
+body.is-touch-controls.has-host-bar[data-state="playing"] .debug-badge {
+  top: calc(env(safe-area-inset-top, 0px) + 124px);
 }
 
 .debug-badge[hidden] {
@@ -3802,5 +3824,530 @@ body.has-host-bar .boss-hud-bar {
 .cl-hm-badge.is-bad {
   background: rgba(220, 38, 38, 0.16);
   color: #991b1b;
+}
+
+/* Wave 2: Prevent iOS Safari auto-zoom on all inputs/selects/textareas */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+select,
+textarea {
+  font-size: max(16px, 1rem);
+}
+
+@media (any-pointer: coarse) {
+  .host-bar-select,
+  .debug-select,
+  .debug-code-input,
+  .host-bar-btn,
+  .spec-runner-tab {
+    min-height: 44px;
+  }
+}
+
+/* Wave 3: German Umlaut Quick-Bar & Bonus Grammar Task Types */
+.gr-umlaut-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.gr-umlaut-btn {
+  appearance: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border-strong);
+  background: #f5f7f6;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.96rem;
+  font-weight: 760;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.gr-umlaut-btn:active:not(:disabled) {
+  background: #161b18;
+  color: #f4c44e;
+  border-color: #161b18;
+}
+
+.gr-umlaut-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.gr-cloze-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gr-cloze-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.gr-cloze-input {
+  flex: 1 1 200px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: max(16px, 1.05rem);
+  font-weight: 680;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.gr-cloze-input:focus {
+  outline: none;
+  border-color: var(--meadow-accent);
+}
+
+.gr-error-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gr-error-token-btn {
+  appearance: none;
+  min-height: 46px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: 2px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.98rem;
+  font-weight: 720;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.gr-error-token-btn.is-correct {
+  background: #e6f9ed;
+  border-color: #2c7a4b;
+  color: #164e2e;
+}
+
+.gr-error-token-btn.is-wrong {
+  background: #fee2e2;
+  border-color: #dc2626;
+  color: #991b1b;
+}
+
+.gr-transform-source {
+  padding: 10px 13px;
+  border-radius: 11px;
+  background: #f4f7f5;
+  border-left: 4px solid var(--meadow-accent);
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* Wave 4: Multimodal Web Speech TTS Replay Buttons */
+.gr-tts-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gr-tts-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(22, 27, 24, 0.2);
+  background: #f5f7f6;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 740;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (any-pointer: coarse) {
+  .gr-tts-btn {
+    min-height: 44px;
+    padding: 6px 14px;
+  }
+}
+
+.gr-tts-btn:active {
+  background: #161b18;
+  color: #5ce6db;
+  border-color: #161b18;
+}
+
+/* Wave 4: Speak-to-Unlock Mic Button */
+.gr-mic-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(59, 130, 246, 0.35);
+  background: #eff6ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 760;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+@media (any-pointer: coarse) {
+  .gr-mic-btn {
+    min-height: 44px;
+    padding: 6px 14px;
+  }
+}
+
+.gr-mic-btn.is-listening {
+  background: #dc2626;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+
+/* Wave 4: Color-Coded Kasus Cues */
+.gr-kasus-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 820;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-left: 6px;
+}
+
+.gr-kasus-badge.is-nominativ {
+  background: #dbeafe;
+  color: #1e40af;
+  border: 1px solid #93c5fd;
+}
+
+.gr-kasus-badge.is-akkusativ {
+  background: #ffedd5;
+  color: #9a3412;
+  border: 1px solid #fdba74;
+}
+
+.gr-kasus-badge.is-dativ {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border: 1px solid #d8b4fe;
+}
+
+.gr-kasus-badge.is-genitiv {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+/* Wave 4: Freeze & Teach Student Overlay */
+.freeze-teach-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(18px, calc(env(safe-area-inset-top, 0px) + 18px)) max(18px, calc(env(safe-area-inset-right, 0px) + 18px)) max(18px, calc(env(safe-area-inset-bottom, 0px) + 18px)) max(18px, calc(env(safe-area-inset-left, 0px) + 18px));
+  background: rgba(15, 23, 42, 0.82);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.freeze-teach-overlay[hidden] {
+  display: none !important;
+}
+
+.freeze-teach-card {
+  width: min(94vw, 620px);
+  max-height: 88dvh;
+  overflow-y: auto;
+  border-radius: 22px;
+  background: #ffffff;
+  border: 3px solid #f59e0b;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: var(--ink);
+}
+
+.freeze-teach-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 860;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #b45309;
+}
+
+.freeze-teach-prompt-de {
+  font-size: clamp(1.22rem, 3.2vw, 1.56rem);
+  font-weight: 820;
+  line-height: 1.35;
+  color: #161b18;
+}
+
+.freeze-teach-prompt-en {
+  font-size: 0.94rem;
+  color: var(--ink-muted);
+}
+
+.freeze-teach-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.freeze-teach-choice {
+  padding: 9px 14px;
+  border-radius: 11px;
+  background: #f4f7f5;
+  border: 1.5px solid var(--border-strong);
+  font-weight: 740;
+  font-size: 0.96rem;
+}
+
+.freeze-teach-note {
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: #fffbeb;
+  border-left: 4px solid #f59e0b;
+  font-size: 0.94rem;
+  line-height: 1.4;
+}
+
+.host-bar-btn.is-freeze-active {
+  background: #f59e0b;
+  border-color: #fbbf24;
+  color: #161b18;
+}
+
+/* Wave 4: Baumeister Challenge Studio inside Classroom Dialog */
+.bm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bm-card {
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--surface-soft);
+  border: 1.5px solid rgba(22, 27, 24, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.bm-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.bm-row > .cl-input,
+.bm-row > .cl-select {
+  flex: 1 1 150px;
+}
+
+.bm-item-box {
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid rgba(22, 27, 24, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.bm-stat-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.84rem;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(22, 27, 24, 0.08);
+}
+
+.bm-stat-bar:last-child {
+  border-bottom: none;
+}
+
+.bm-play-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+/* Wave 3: Fehler-Tresor (Leitner) & Interactive Quick-Drills */
+.ft-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ft-tab-btn {
+  appearance: none;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
+  background: #f5f7f6;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 740;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ft-tab-btn.is-active {
+  background: #161b18;
+  border-color: #161b18;
+  color: #f4c44e;
+}
+
+.ft-leitner-boxes {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ft-box-chip {
+  text-align: center;
+  padding: 7px 4px;
+  border-radius: 10px;
+  background: #f4f7f5;
+  border: 1px solid rgba(22, 27, 24, 0.12);
+  font-size: 0.78rem;
+  font-weight: 760;
+}
+
+.ft-svg-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid rgba(22, 27, 24, 0.1);
+}
+
+.ft-lanes-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ft-lane-btn {
+  appearance: none;
+  min-height: 54px;
+  padding: 10px 8px;
+  border-radius: 12px;
+  border: 2px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.96rem;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ft-dialogue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ft-bubble {
+  max-width: 88%;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 0.95rem;
+  line-height: 1.38;
+}
+
+.ft-bubble.is-a {
+  align-self: flex-start;
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.ft-bubble.is-b {
+  align-self: flex-end;
+  background: #dcfce7;
+  color: #14532d;
+}
+
+.ft-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f8fafc;
+  border: 1px solid rgba(22, 27, 24, 0.12);
+}
+
+.ft-slider-wrap input[type="range"] {
+  width: 100%;
+  min-height: 44px;
+}
+
+.ft-fraction-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
+  gap: 8px;
+}
+
+.ft-frac-tile {
+  appearance: none;
+  min-height: 52px;
+  border-radius: 10px;
+  border: 2px solid var(--border-strong);
+  background: #f1f5f9;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 780;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.ft-frac-tile.is-filled {
+  background: #3b82f6;
+  border-color: #1d4ed8;
+  color: #ffffff;
 }
 

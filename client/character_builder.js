@@ -651,7 +651,7 @@ export function createCharacterBuilderController({
   });
 
   randomizeBtnEl.addEventListener("click", () => {
-    const next = randomizeAppearance(true, nameInputEl.value);
+    const next = randomizeAppearance(true, nameInputEl.value, draft.specialSkin || "");
     draft = next;
     if (previewRig) previewRig.setAppearance(draft);
     goalPreviewYaw = -0.32;

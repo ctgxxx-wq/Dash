@@ -88,6 +88,7 @@ export interface CoursePlatform {
   tiltAmp?: number;
   tiltSpeed?: number;
   tiltPhase?: number;
+  tiltAxis?: "lateral" | "forward";
   // Progressive word-bridge linkage
   bridgeStepIndex?: number;
   taskId?: string;
@@ -1204,6 +1205,8 @@ class CourseBuilder {
       x: anchorX + fx * f,
       z: anchorZ + fz * f,
     });
+    // Align 2D climb traps (darts, pendulums, pistons) along the side-view climb plane
+    const trapYaw = this.yaw + Math.PI * 0.5;
     const addPlat = (
       tag: string,
       kind: CoursePlatformKind,
@@ -1273,7 +1276,7 @@ class CourseBuilder {
 
       // Phase 1: Entry canopy bounce deck + poison dart shooter
       addPlat("j_cl1", "static", 6.0, baseY, 12.0);
-      this.addDartTrapAt(atF(8.0).x, baseY, atF(8.0).z, this.yaw, { side: -1, span: ledgeWidth + 2, phase: 0.2 });
+      this.addDartTrapAt(atF(8.0).x, baseY, atF(8.0).z, trapYaw, { side: -1, span: 14.0, phase: 0.2 });
       addPad("j_pad1", 10.2, baseY, 20.5, 7.6);
 
       // Phase 2: Stepped tree-trunk landing + 2D swinging vine ravine!
@@ -1301,7 +1304,7 @@ class CourseBuilder {
       addPlat("j_crumb1", isJungleIntro ? "static" : "crumbling", 24.5, y3 + 6.2, 6.2, { collapseDelay: 0.95, respawnDelay: 2.0 });
       addPlat("j_sh2", "moving", 13.0, y3 + 7.6, 7.0, { moveAxis: "forward", moveAmp: 3.6, moveSpeed: 1.2 * spdMul, movePhase: Math.PI });
       addPlat("j_mid2", "static", 2.0, y3 + 8.8, 10.0);
-      this.addDartTrapAt(atF(2.0).x, y3 + 8.8, atF(2.0).z, this.yaw, { side: 1, span: ledgeWidth + 2, phase: 1.1 });
+      this.addDartTrapAt(atF(2.0).x, y3 + 8.8, atF(2.0).z, trapYaw, { side: 1, span: 12.0, phase: 1.1 });
 
       // Phase 4: Mid-Climb Checkpoint #2 + Mossy Twin Wall-Jump Chimney (AND accessible Y-lift!)
       const y4 = y3 + 9.2;
@@ -1324,8 +1327,8 @@ class CourseBuilder {
       addPlat("j_balc", "static", -12.0, y5, 8.2);
       addPad("j_pad2", -10.0, y5, 17.8, 20.5); // clean launch across the chimney right onto j_upper!
       this.addEnemyAt("patrol_bot", atF(18.0).x, y5, atF(18.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 5.5, speed: 1.35 * spdMul });
-      this.addPendulumAt(atF(26.0).x, y5, atF(26.0).z, this.yaw, 0.3, 1.42 * spdMul);
-      this.addDartTrapAt(atF(32.0).x, y5, atF(32.0).z, this.yaw, { side: -1, span: ledgeWidth + 2, phase: 0.85 });
+      this.addPendulumAt(atF(26.0).x, y5, atF(26.0).z, trapYaw, 0.3, 1.42 * spdMul);
+      this.addDartTrapAt(atF(32.0).x, y5, atF(32.0).z, trapYaw, { side: -1, span: 18.0, phase: 0.85 });
       this.addTntCrateAt(upper, { lateral: 0, forward: -8.5 });
       addPad("j_pad3", 40.2, y5, Math.max(22.8, jPad3Vy), 12.2);
 
@@ -1352,8 +1355,8 @@ class CourseBuilder {
 
       // Phase 2: Twin chained icy glacier seesaws!
       const y2 = baseY + 6.8;
-      addPlat("i_ss1", "seesaw", 35.0, y2, 13.0, { friction: 0.18, tiltAmp: 0.17, tiltSpeed: 1.05 * spdMul, tiltPhase: 0.0 });
-      addPlat("i_ss2", "seesaw", 51.0, y2 + 2.2, 13.0, { friction: 0.18, tiltAmp: 0.18, tiltSpeed: 1.12 * spdMul, tiltPhase: 1.8 });
+      addPlat("i_ss1", "seesaw", 35.0, y2, 13.0, { friction: 0.18, tiltAmp: 0.17, tiltSpeed: 1.05 * spdMul, tiltPhase: 0.0, tiltAxis: "forward" });
+      addPlat("i_ss2", "seesaw", 51.0, y2 + 2.2, 13.0, { friction: 0.18, tiltAmp: 0.18, tiltSpeed: 1.12 * spdMul, tiltPhase: 1.8, tiltAxis: "forward" });
       this.addFallingIcicleAt(atF(43.0).x, y2 + 1.0, atF(43.0).z, this.yaw, { phase: 0.9 });
 
       // Phase 3: Mid-Climb Checkpoint #1 + Frozen Elevator Shaft
@@ -1485,9 +1488,9 @@ class CourseBuilder {
           collapseDelay: 0.85,
           respawnDelay: 2.0,
         });
-        this.addDartTrapAt(atF(cf).x, y2 + k * 1.8, atF(cf).z, this.yaw, {
+        this.addDartTrapAt(atF(cf).x, y2 + k * 1.8, atF(cf).z, trapYaw, {
           side: k % 2 === 0 ? -1 : 1,
-          span: ledgeWidth + 2,
+          span: 12.0,
           phase: k * 0.9,
         });
       }
@@ -1496,12 +1499,12 @@ class CourseBuilder {
       const y3 = y2 + 6.2;
       addPlat("r_cp1", "checkpoint", 74.0, y3, 12.0, { midClimbCheckpoint: true, colorOverride: st.cp });
       this.addEnemyAt("patrol_bot", atF(74.0).x, y3, atF(74.0).z, this.yaw, { patrolAxis: "forward", patrolSpan: 3.6, speed: 1.42 * spdMul });
-      addPlat("r_ss", "seesaw", 54.0, y3 + 3.2, 15.0, { tiltAmp: 0.16, tiltSpeed: 1.15 * spdMul, tiltPhase: 0.5 });
+      addPlat("r_ss", "seesaw", 54.0, y3 + 3.2, 15.0, { tiltAmp: 0.16, tiltSpeed: 1.15 * spdMul, tiltPhase: 0.5, tiltAxis: "forward" });
       addPlat("r_sh", "moving", 32.0, y3 + 6.4, 7.4, { moveAxis: "forward", moveAmp: 5.2, moveSpeed: 1.3 * spdMul, movePhase: 0.8 });
       addPlat("r_pist", "static", 14.0, y3 + 9.2, 16.0);
-      this.addPistonAt(atF(14.0).x, y3 + 9.2, atF(14.0).z, this.yaw, -1, {
-        restOffset: ledgeWidth * 0.5 + 0.8,
-        strokeDist: Math.max(6.2, ledgeWidth * 0.52),
+      this.addPistonAt(atF(14.0).x, y3 + 9.2, atF(14.0).z, trapYaw, -1, {
+        restOffset: 8.6,
+        strokeDist: 7.4,
         speed: 1.7 * spdMul,
         phase: 0.3,
         knockForce: 23.0,
@@ -1527,8 +1530,8 @@ class CourseBuilder {
       addPlat("r_step", "static", 7.0, ySummit - 0.8, 14.0);
       addPad("r_pad_top", -9.5, rBalcY, Math.max(16.8, rPadTopVy), 18.0);
       this.addCrushingSlabAt(atF(28.0).x, ySummit, atF(28.0).z, this.yaw, { width: ledgeWidth - 0.6, length: 4.6, phase: 0.4 });
-      this.addDartTrapAt(atF(38.0).x, ySummit, atF(38.0).z, this.yaw, { side: 1, span: ledgeWidth + 2, phase: 0.6 });
-      this.addPendulumAt(atF(48.0).x, ySummit, atF(48.0).z, this.yaw, 0.2, 1.52 * spdMul);
+      this.addDartTrapAt(atF(38.0).x, ySummit, atF(38.0).z, trapYaw, { side: 1, span: 18.0, phase: 0.6 });
+      this.addPendulumAt(atF(48.0).x, ySummit, atF(48.0).z, trapYaw, 0.2, 1.52 * spdMul);
       this.addLaserTrapAt(atF(56.0).x, ySummit, atF(56.0).z, this.yaw, { laserMode: "sweep", laserSpan: ledgeWidth - 1.0, laserHeight: 0.8 });
       this.addTntCrateAt(apex, { lateral: 0, forward: -12.0 });
       addPlat("r_exit", "static", 92.0, ySummit, 40.0);
@@ -2091,10 +2094,16 @@ class CourseBuilder {
   }
 
   public addStarAt(x: number, y: number, z: number): void {
+    const sy = y + 0.9;
+    // Prevent stacked duplicate stars at the same 3D coordinate
+    for (let i = 0; i < this.collectibles.length; i++) {
+      const c = this.collectibles[i];
+      if (Math.hypot(c.x - x, c.y - sy, c.z - z) < 0.75) return;
+    }
     this.collectibles.push({
       id: this.uid("star"),
       x,
-      y: y + 0.9,
+      y: sy,
       z,
     });
   }
@@ -2283,7 +2292,7 @@ class CourseBuilder {
       z: gate.z,
       yaw: gate.yaw,
       totalWidth,
-      height: 5.4,
+      height: 7.2,
       panels,
     });
     return plat;
@@ -2357,7 +2366,7 @@ class CourseBuilder {
     });
 
     // 2) Chasm spanned by wide sequential bridge_segment planks unlocked by stepping word switches
-    const chasmLen = 11.8;
+    const chasmLen = 19.0;
     const segCount = Math.max(1, woTask.correctOrder.length);
     const segLen = chasmLen / segCount + 0.28;
     this.advance(0.6, 0);
@@ -3260,16 +3269,16 @@ export function buildRunnerCourse(level: number, worldOptions?: WorldCourseOptio
     const bossCfg = worldOptions.boss;
     const isJungleBoss = worldOptions.worldId === "jungle";
     const arenaLen = isJungleBoss ? 26.0 : 22.0;
-    const arenaW = isJungleBoss ? Math.max(27.0, p.trackWidth + 4.5) : Math.max(24.0, p.trackWidth + 2.5);
+    const arenaW = isJungleBoss ? Math.max(29.0, p.trackWidth + 6.5) : Math.max(24.0, p.trackWidth + 2.5);
     const arena = b.addStraight(arenaLen, arenaW, { gapBefore: 1.4 });
     arena.colorOverride = theme.trackTrim;
     b.addBoostAt(arena.x, arena.y, arena.z, b.yaw);
     if (isJungleBoss) {
-      b.addBumperPairAt(arena.x, arena.y, arena.z, b.yaw, 9.2, 2.2, 18.5);
+      b.addBumperPairAt(arena.x, arena.y, arena.z, b.yaw, 10.8, 2.2, 18.5);
     }
     b.addEnemyAt(bossCfg.enemyKind, arena.x, arena.y, arena.z, b.yaw, {
       patrolAxis: "lateral",
-      patrolSpan: isJungleBoss ? 8.4 : 7.4,
+      patrolSpan: isJungleBoss ? 5.6 : 7.4,
       speed: bossCfg.speed ?? 5.2,
       radius: bossCfg.radius ?? 1.55,
       height: bossCfg.height ?? 2.55,
@@ -3477,12 +3486,21 @@ export function sampleCourseSurfaceAt(
       surfY = p.yStart + (p.yEnd - p.yStart) * t;
     } else if (p.kind === "seesaw") {
       tiltAngle = getSeesawAngle(p, timeSec);
-      const clampedLx = Math.max(-p.width * 0.5, Math.min(p.width * 0.5, lx));
-      surfY = tr.y + clampedLx * Math.sin(tiltAngle);
-      const { rx, rz } = forwardVec(yaw);
-      const slideMag = -Math.sin(tiltAngle) * 10.2;
-      carryVx += rx * slideMag;
-      carryVz += rz * slideMag;
+      if (p.tiltAxis === "forward") {
+        const clampedLz = Math.max(-p.length * 0.5, Math.min(p.length * 0.5, lz));
+        surfY = tr.y - clampedLz * Math.sin(tiltAngle);
+        const { fx, fz } = forwardVec(yaw);
+        const slideMag = Math.sin(tiltAngle) * 10.2;
+        carryVx += -fx * slideMag;
+        carryVz += -fz * slideMag;
+      } else {
+        const clampedLx = Math.max(-p.width * 0.5, Math.min(p.width * 0.5, lx));
+        surfY = tr.y + clampedLx * Math.sin(tiltAngle);
+        const { rx, rz } = forwardVec(yaw);
+        const slideMag = -Math.sin(tiltAngle) * 10.2;
+        carryVx += rx * slideMag;
+        carryVz += rz * slideMag;
+      }
     } else if (p.kind === "conveyor" && p.conveyorSpeed) {
       const { fx, fz } = forwardVec(yaw);
       carryVx += fx * p.conveyorSpeed;
@@ -4656,8 +4674,8 @@ export function evaluateWordSwitchStep(
     if (stepIdx >= ws.correctOrder.length) continue;
     for (const plate of ws.plates) {
       const { lx, lz } = worldToLocalXZ(px, pz, plate.x, plate.z, plate.yaw);
-      const hw = plate.width * 0.5 + playerRadius * 0.3;
-      const hl = plate.length * 0.5 + playerRadius * 0.3;
+      const hw = plate.width * 0.44;
+      const hl = plate.length * 0.44;
       if (Math.abs(lx) <= hw && Math.abs(lz) <= hl && Math.abs(py - plate.y) <= 0.85) {
         const matched = plate.expectedIndices.includes(stepIdx);
         return {
@@ -4736,5 +4754,103 @@ export function evaluateCourseGates(
     reachedFinish,
     answeredCount,
     totalGates,
+  };
+}
+
+export interface TimeTrialMedals {
+  goldSec: number;
+  silverSec: number;
+  bronzeSec: number;
+  totalDist: number;
+}
+
+export function computeTimeTrialMedals(course: RunnerCourse): TimeTrialMedals {
+  let totalDist = 0;
+  const plats = course.platforms || [];
+  for (let i = 1; i < plats.length; i++) {
+    const a = plats[i - 1];
+    const b = plats[i];
+    const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    if (d > 0 && d < 120) totalDist += d;
+  }
+  if (totalDist < 80) {
+    totalDist = Math.max(180, (course.gates?.length || 10) * 34);
+  }
+  const gateCount = course.gates?.length || 10;
+  const goldSec = Math.round((totalDist / 10.5 + gateCount * 3.8) * 10) / 10;
+  const silverSec = Math.round((totalDist / 7.8 + gateCount * 6.5) * 10) / 10;
+  const bronzeSec = Math.round((totalDist / 5.6 + gateCount * 10.0) * 10) / 10;
+  return { goldSec, silverSec, bronzeSec, totalDist: Math.round(totalDist) };
+}
+
+export function resolveTimeTrialMedal(
+  elapsedSec: number,
+  medals: TimeTrialMedals,
+): "gold" | "silver" | "bronze" | "none" {
+  if (!Number.isFinite(elapsedSec) || elapsedSec <= 0) return "none";
+  if (elapsedSec <= medals.goldSec) return "gold";
+  if (elapsedSec <= medals.silverSec) return "silver";
+  if (elapsedSec <= medals.bronzeSec) return "bronze";
+  return "none";
+}
+
+export interface SyntaxRelayPlate {
+  id: string;
+  role: "subjekt" | "hilfsverb" | "partizip" | string;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
+export interface SyntaxRelayActor {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface SyntaxRelayState {
+  occupiedIds: string[];
+  unlockedIds: string[];
+  activeCount: number;
+  totalCount: number;
+  progressRatio: number;
+  completed: boolean;
+}
+
+/**
+ * Evaluates parallel-lane collaborative Syntax Relay plates (Subjekt / Hilfsverb / Partizip II).
+ * In solo play, passing `activatedIds` allows sequential unlocking; in multi-runner play,
+ * multiple actors can hold distinct role plates simultaneously.
+ */
+export function evaluateSyntaxRelayState(
+  plates: readonly SyntaxRelayPlate[],
+  actors: readonly SyntaxRelayActor[],
+  activatedIds?: ReadonlySet<string>,
+): SyntaxRelayState {
+  const occupiedIds: string[] = [];
+  const unlockedSet = new Set<string>(activatedIds || []);
+  for (const plate of plates) {
+    const r = Math.max(0.8, plate.radius || 2.2);
+    const isOccupied = actors.some(
+      (a) =>
+        Math.hypot(a.x - plate.x, a.z - plate.z) <= r &&
+        Math.abs(a.y - plate.y) <= 2.4,
+    );
+    if (isOccupied) {
+      occupiedIds.push(plate.id);
+      unlockedSet.add(plate.id);
+    }
+  }
+  const unlockedIds = Array.from(unlockedSet);
+  const totalCount = plates.length;
+  const activeCount = plates.filter((p) => unlockedSet.has(p.id)).length;
+  return {
+    occupiedIds,
+    unlockedIds,
+    activeCount,
+    totalCount,
+    progressRatio: totalCount > 0 ? activeCount / totalCount : 1,
+    completed: totalCount > 0 && activeCount >= totalCount,
   };
 }

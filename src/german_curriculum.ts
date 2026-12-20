@@ -1055,9 +1055,642 @@ const TASK_DE_META: Record<string, { hintDe: string; explanationDe: string }> = 
   "l7-t8": { hintDe: "Zeitlicher Nebensatz (‚bevor‘) mit Verb am Ende.", explanationDe: "‚Bevor‘ ist eine unterordnende Konjunktion → das Verb ‚springst‘ steht am Satzende." },
   "l7-t9": { hintDe: "obwohl + Subjekt + ... + Verb am Ende.", explanationDe: "Nach ‚obwohl‘ wandert das konjugierte Verb (‚ist.‘) ganz ans Ende!" },
   "l7-t10": { hintDe: "Subjekt + Hilfsverb (Pos. 2) + Akkusativobjekt + Partizip II (Ende).", explanationDe: "Satzklammer im Perfekt: ‚Wir haben den schweren Gauntlet gemeistert.‘" },
+
+  // World-level deduplicated quiz variants — ice_cave-1 (Präsens)
+  "ic1-t1": { hintDe: "Infinitiv: frieren (1. Person Plural ‚wir‘).", explanationDe: "Bei ‚wir‘ behält das Verb die Endung -en → wir frieren." },
+  "ic1-t2": { hintDe: "Infinitiv: rutschen (2. Person Singular ‚du‘).", explanationDe: "Bei ‚du‘ nach -sch/-s/-z: hier ‚rutschst‘ (Endung -st)." },
+  "ic1-t3": { hintDe: "Infinitiv: fallen (Vokalwechsel a → ä bei er/sie/es).", explanationDe: "‚fallen‘ bekommt in der 3. Person Singular einen Umlaut → Der Schnee fällt." },
+  "ic1-t4": { hintDe: "Infinitiv: tragen (Umlaut a → ä bei er/sie/es).", explanationDe: "‚tragen‘ bildet in der 3. Person Singular ‚trägt‘ → Mia trägt." },
+  "ic1-t5": { hintDe: "Infinitiv: sehen (Vokalwechsel e → ie bei er/sie/es).", explanationDe: "‚sehen‘ wechselt e → ie → Der Pinguin sieht." },
+  "ic1-t6": { hintDe: "Infinitiv: bauen (2. Person Plural ‚ihr‘).", explanationDe: "Bei ‚ihr‘ endet das Verb auf -t → ihr baut." },
+  "ic1-t7": { hintDe: "Infinitiv: halten (Vokalwechsel a → ä, Stamm auf -t).", explanationDe: "Bei ‚halten‘ in 3. Person Singular: ‚hält‘." },
+  "ic1-t8": { hintDe: "Infinitiv: anziehen (trennbares Verb, ‚ich‘).", explanationDe: "Trennbares Verb: ‚ziehe‘ auf Pos. 2, Präfix ‚an‘ am Satzende." },
+  "ic1-t9": { hintDe: "Subjekt: die Kinder (3. Person Plural).", explanationDe: "Plural-Subjekt ‚die Kinder‘ nimmt die Endung -en → laufen." },
+  "ic1-t10": { hintDe: "Subjekt + Verb (Pos. 2) + Ort.", explanationDe: "Aussagesatz im Präsens: ‚Der Eisbär läuft über das Eis.‘" },
+
+  // World-level deduplicated quiz variants — lava_volcano-1 (Dativ & Präpositionen)
+  "lv1-t1": { hintDe: "der Vulkan + Präposition ‚aus‘ (immer Dativ).", explanationDe: "‚aus‘ verlangt immer den Dativ: der Vulkan → aus dem Vulkan." },
+  "lv1-t2": { hintDe: "die Brücke + Präposition ‚von‘ (immer Dativ).", explanationDe: "‚von‘ verlangt immer den Dativ: die Brücke → von der Brücke." },
+  "lv1-t3": { hintDe: "mein Team + Verb ‚helfen‘ (immer Dativ).", explanationDe: "‚helfen‘ steht mit Dativ neutrum: das Team → meinem Team." },
+  "lv1-t4": { hintDe: "der Helm + Präposition ‚mit‘ (immer Dativ).", explanationDe: "‚mit‘ verlangt den Dativ: der Helm → mit dem Helm." },
+  "lv1-t5": { hintDe: "die Steine (Plural) + Präposition ‚zwischen‘ (Wo? → Dativ).", explanationDe: "Im Dativ Plural: ‚den‘ + -n → zwischen den Steinen." },
+  "lv1-t6": { hintDe: "der Krater + Präposition ‚zu‘ (immer Dativ).", explanationDe: "‚zu‘ verlangt immer den Dativ: der Krater → zu dem (zum) Krater." },
+  "lv1-t7": { hintDe: "das Feuer + Präposition ‚bei‘ (immer Dativ).", explanationDe: "‚bei‘ steht mit Dativ neutrum: das Feuer → bei dem (beim) Feuer." },
+  "lv1-t8": { hintDe: "die Forscherin + Verb ‚danken‘ (immer Dativ).", explanationDe: "‚danken‘ verlangt den Dativ feminin: die Forscherin → der Forscherin." },
+  "lv1-t9": { hintDe: "der Lavastrom + Präposition ‚nach‘ (immer Dativ).", explanationDe: "‚nach‘ verlangt den Dativ maskulin: der Lavastrom → nach dem Lavastrom." },
+  "lv1-t10": { hintDe: "Subjekt + hilft + Dativobjekt + Ort.", explanationDe: "‚helfen‘ verlangt Dativ: ‚Mira hilft dem Freund im Krater.‘" },
+
+  // World-level deduplicated quiz variants — ruins-1 (Perfekt)
+  "ru1-t1": { hintDe: "‚klettern‘ ist eine Bewegung → Hilfsverb ‚sein‘ (wir).", explanationDe: "Bewegungsverben bilden Perfekt mit ‚sein‘ → wir sind geklettert." },
+  "ru1-t2": { hintDe: "Partizip II von ‚finden‘ (unregelmäßig).", explanationDe: "‚finden‘ ist unregelmäßig → Partizip II lautet ‚gefunden‘." },
+  "ru1-t3": { hintDe: "Partizip II von ‚entdecken‘ (untrennbare Vorsilbe ent-).", explanationDe: "Verben mit ent- bekommen KEIN ge- → entdeckt." },
+  "ru1-t4": { hintDe: "‚laufen‘ ist eine Bewegung → Hilfsverb ‚sein‘ (3. Pers. Sg.).", explanationDe: "‚laufen‘ drückt Bewegung aus → Der Forscher ist gelaufen." },
+  "ru1-t5": { hintDe: "Partizip II von ‚öffnen‘ (regelmäßig auf -n).", explanationDe: "Regelmäßiges Verb mit Stamm auf -n: ‚geöffnet‘." },
+  "ru1-t6": { hintDe: "‚bleiben‘ bildet Perfekt IMMER mit ‚sein‘!", explanationDe: "Ausnahme ‚bleiben‘ nimmt ‚sein‘ → ihr seid geblieben." },
+  "ru1-t7": { hintDe: "Partizip II von ‚studieren‘ (-ieren, kein ge-!).", explanationDe: "Verben auf -ieren bekommen KEIN ge- → studiert." },
+  "ru1-t8": { hintDe: "‚sehen‘ (Aktivität mit Objekt) → Hilfsverb ‚haben‘.", explanationDe: "‚sehen‘ bildet das Perfekt mit ‚haben‘ → Anna hat gesehen." },
+  "ru1-t9": { hintDe: "Partizip II von ‚verschwinden‘ (Vorsilbe ver-, unregelmäßig).", explanationDe: "Untrennbares Präfix ver- (kein ge-) → verschwunden." },
+  "ru1-t10": { hintDe: "Subjekt + Hilfsverb (Pos. 2) + Objekt + Partizip II (Ende).", explanationDe: "Satzklammer im Perfekt: ‚Wir haben die alte Ruine entdeckt.‘" },
+
+  // World-level deduplicated quiz variants — ruins-2 (Nebensätze)
+  "ru2-t1": { hintDe: "Gegensatz ('although') → Verb am Ende.", explanationDe: "‚obwohl‘ drückt einen Gegensatz aus und schickt das Verb ans Ende." },
+  "ru2-t2": { hintDe: "Indirekte Aussage nach ‚glauben‘.", explanationDe: "‚dass‘ leitet eine Aussage ein → Leon glaubt, dass ..." },
+  "ru2-t3": { hintDe: "Grund mit Verb am Ende (‚scheint‘ steht hinten!).", explanationDe: "Weil ‚scheint‘ am Satzende steht, brauchen wir ‚weil‘ (nicht ‚denn‘)." },
+  "ru2-t4": { hintDe: "Im ‚wenn‘-Satz steht das konjugierte Verb am Ende.", explanationDe: "Für ‚du‘ endet das Verb auf -st → wenn du die Tür öffnest." },
+  "ru2-t5": { hintDe: "Bedingung ('if/when') mit Verb am Ende.", explanationDe: "‚Wenn‘ leitet eine Bedingung ein → Wenn der Sandsturm kommt." },
+  "ru2-t6": { hintDe: "Verbform für ‚die Forscher‘ (Plural) am Ende des Nebensatzes.", explanationDe: "Plural-Subjekt ‚die Forscher‘ nimmt -en → dass die Forscher finden." },
+  "ru2-t7": { hintDe: "Indirekte Aussage mit ‚dass‘ + Verb am Ende (3. Pers. Sg.).", explanationDe: "3. Person Singular ‚die Statue‘ endet auf -t → bewacht." },
+  "ru2-t8": { hintDe: "Grund mit Verb am Ende (nicht ‚denn‘!).", explanationDe: "‚weil‘ schickt das konjugierte Verb (‚ist‘) ganz ans Ende." },
+  "ru2-t9": { hintDe: "weil + Subjekt + ... + Verb am Ende.", explanationDe: "Nach ‚weil‘ steht das konjugierte Verb (‚leuchtet.‘) am Ende." },
+  "ru2-t10": { hintDe: "obwohl + Subjekt + ... + Verb am Ende.", explanationDe: "Nach ‚obwohl‘ wandert das konjugierte Verb (‚ist.‘) ganz ans Ende." },
+
+  // World-level deduplicated quiz variants — ruins-3 (Hardcore Mix)
+  "ru3-t1": { hintDe: "Präposition ‚während‘ verlangt Genitiv (der Sandsturm → des).", explanationDe: "Nach ‚während‘ steht Genitiv maskulin → während des Sandsturms." },
+  "ru3-t2": { hintDe: "Wechselpräposition ‚in‘ + Richtung (Wohin?) → Akkusativ maskulin.", explanationDe: "‚treten‘ zeigt eine Richtung (Wohin?) → in den dunklen Tempel." },
+  "ru3-t3": { hintDe: "Wechselpräposition ‚vor‘ + Ort (Wo?) → Dativ maskulin.", explanationDe: "‚stehen‘ zeigt einen festen Ort (Wo?) → vor dem goldenen Altar." },
+  "ru3-t4": { hintDe: "‚begegnen‘ verlangt IMMER den Dativ (der Wächter).", explanationDe: "Nach ‚begegnen‘ steht der Dativ maskulin → dem alten Wächter." },
+  "ru3-t5": { hintDe: "Partizip II von ‚zerstören‘ (untrennbare Vorsilbe zer-).", explanationDe: "Verben mit zer- bilden Partizip II OHNE ge- → zerstört." },
+  "ru3-t6": { hintDe: "‚entkommen‘ (Bewegung/Zustandswechsel) → Hilfsverb ‚sein‘.", explanationDe: "‚entkommen‘ bildet das Perfekt mit ‚sein‘ → wir sind entkommen." },
+  "ru3-t7": { hintDe: "Zeitlicher Nebensatz ('until') mit Verb am Ende.", explanationDe: "‚bis‘ ist unterordnend und schickt das Verb (‚aufgeht‘) ans Ende." },
+  "ru3-t8": { hintDe: "Indirekte Ja/Nein-Frage nach ‚Niemand weiß, ...‘.", explanationDe: "‚ob‘ leitet eine indirekte Ja/Nein-Frage mit Verb am Ende ein." },
+  "ru3-t9": { hintDe: "nachdem + Subjekt + ... + Hilfsverb am Ende.", explanationDe: "Nach ‚nachdem‘ wandert das konjugierte Hilfsverb (‚hat.‘) ans Ende." },
+  "ru3-t10": { hintDe: "Subjekt + Hilfsverb (Pos. 2) + Objekt + Partizip II (Ende).", explanationDe: "Satzklammer im Perfekt: ‚Wir haben den großen Tempel gerettet.‘" },
 };
 
 export const TOTAL_GRAMMAR_LEVELS = GERMAN_GRAMMAR_STATIONS.length;
+
+export const WORLD_QUIZ_VARIANTS: Record<string, GrammarTask[]> = {
+  "ice_cave-1": [
+    {
+      id: "ic1-t1",
+      kind: "choice",
+      promptDe: "Wir ___ in der dunklen Eishöhle sehr schnell.",
+      promptHint: "Infinitiv: frieren (1st person plural 'wir')",
+      options: ["friere", "frierst", "friert", "frieren"],
+      correctAnswer: "frieren",
+      explanation: "With 'wir', verbs keep the -en ending -> wir frieren.",
+    },
+    {
+      id: "ic1-t2",
+      kind: "choice",
+      promptDe: "Du ___ vorsichtig über die glatte Eisplatte.",
+      promptHint: "Infinitiv: rutschen (2nd person singular 'du')",
+      options: ["rutsche", "rutschst", "rutscht", "rutschen"],
+      correctAnswer: "rutschst",
+      explanation: "With 'du', regular verbs take the ending -st -> du rutschst.",
+    },
+    {
+      id: "ic1-t3",
+      kind: "choice",
+      promptDe: "Der kalte Schnee ___ leise auf die Gletscherbrücke.",
+      promptHint: "Infinitiv: fallen (vowel shift a -> ä for 3rd person sg.)",
+      options: ["fallt", "falle", "fällt", "fällst"],
+      correctAnswer: "fällt",
+      explanation: "'fallen' takes an umlaut (a -> ä) in 3rd person singular -> fällt.",
+    },
+    {
+      id: "ic1-t4",
+      kind: "choice",
+      promptDe: "Mia ___ heute eine dicke Wintermütze.",
+      promptHint: "Infinitiv: tragen (umlaut a -> ä for er/sie/es)",
+      options: ["tragt", "trägt", "trage", "tragen"],
+      correctAnswer: "trägt",
+      explanation: "'tragen' changes a -> ä for er/sie/es -> Mia trägt.",
+    },
+    {
+      id: "ic1-t5",
+      kind: "choice",
+      promptDe: "Der kleine Pinguin ___ einen glitzernden Fisch.",
+      promptHint: "Infinitiv: sehen (vowel shift e -> ie)",
+      options: ["seht", "sehe", "sieht", "sehen"],
+      correctAnswer: "sieht",
+      explanation: "'sehen' shifts e -> ie in 3rd person singular -> sieht.",
+    },
+    {
+      id: "ic1-t6",
+      kind: "choice",
+      promptDe: "Ihr ___ zusammen eine riesige Schneefestung.",
+      promptHint: "Infinitiv: bauen (2nd person plural 'ihr')",
+      options: ["baue", "baust", "baut", "bauen"],
+      correctAnswer: "baut",
+      explanation: "With 'ihr', regular verbs take the ending -t -> ihr baut.",
+    },
+    {
+      id: "ic1-t7",
+      kind: "choice",
+      promptDe: "Das starke Seil ___ die ganze Eisbrücke fest.",
+      promptHint: "Infinitiv: halten (3rd person sg., a -> ä)",
+      options: ["haltet", "hält", "halte", "hälst"],
+      correctAnswer: "hält",
+      explanation: "'halten' becomes 'hält' in 3rd person singular.",
+    },
+    {
+      id: "ic1-t8",
+      kind: "choice",
+      promptDe: "Ich ___ mir sofort warme Handschuhe an.",
+      promptHint: "Infinitiv: anziehen (separable verb, 1st person sg.)",
+      options: ["ziehe", "ziehst", "zieht", "ziehen"],
+      correctAnswer: "ziehe",
+      explanation: "With 'ich', the verb takes -e and the prefix 'an' goes to the end -> ziehe ... an.",
+    },
+    {
+      id: "ic1-t9",
+      kind: "choice",
+      promptDe: "Die Kinder ___ mutig bis zum Gletschertor.",
+      promptHint: "Subject: die Kinder (3rd person plural)",
+      options: ["läuft", "laufe", "läufst", "laufen"],
+      correctAnswer: "laufen",
+      explanation: "Plural subjects take the -en ending -> die Kinder laufen.",
+    },
+    {
+      id: "ic1-t10",
+      kind: "word_order",
+      promptDe: "Ordne den Aussagesatz im Präsens:",
+      promptHint: "Subject + verb (pos. 2) + prepositional phrase.",
+      tiles: ["Eis.", "Der", "läuft", "über", "Eisbär", "das"],
+      correctOrder: ["Der", "Eisbär", "läuft", "über", "das", "Eis."],
+      explanation: "Main clause word order: 'Der Eisbär' + 'läuft' (pos. 2) + 'über das Eis.'",
+    },
+  ],
+  "lava_volcano-1": [
+    {
+      id: "lv1-t1",
+      kind: "choice",
+      promptDe: "Heißer Rauch steigt aus ___ großen Vulkan.",
+      promptHint: "der Vulkan + preposition 'aus' (always dative)",
+      options: ["der", "den", "dem", "das"],
+      correctAnswer: "dem",
+      explanation: "'aus' always requires the dative case: der Vulkan -> aus dem Vulkan.",
+    },
+    {
+      id: "lv1-t2",
+      kind: "choice",
+      promptDe: "Die Läufer springen schnell von ___ schmalen Brücke.",
+      promptHint: "die Brücke + preposition 'von' (always dative)",
+      options: ["der", "die", "dem", "den"],
+      correctAnswer: "der",
+      explanation: "'von' always takes the dative case: die Brücke -> von der Brücke.",
+    },
+    {
+      id: "lv1-t3",
+      kind: "choice",
+      promptDe: "Jonas hilft ___ mutigen Team durch die Hitze.",
+      promptHint: "das Team + verb 'helfen' (always dative)",
+      options: ["mein", "meinen", "meinem", "meiner"],
+      correctAnswer: "meinem",
+      explanation: "'helfen' requires dative; neuter dative uses -em -> meinem mutigen Team.",
+    },
+    {
+      id: "lv1-t4",
+      kind: "choice",
+      promptDe: "Mit ___ roten Helm bist du gut geschützt.",
+      promptHint: "der Helm + preposition 'mit' (always dative)",
+      options: ["der", "dem", "den", "des"],
+      correctAnswer: "dem",
+      explanation: "'mit' always takes dative: der Helm -> mit dem roten Helm.",
+    },
+    {
+      id: "lv1-t5",
+      kind: "choice",
+      promptDe: "Die Lava fließt gefährlich zwischen ___ Steinen.",
+      promptHint: "die Steine (plural) + location (Wo? -> dative)",
+      options: ["die", "der", "dem", "den"],
+      correctAnswer: "den",
+      explanation: "Static location (Wo?) with 'zwischen' uses dative plural -> den Steinen.",
+    },
+    {
+      id: "lv1-t6",
+      kind: "choice",
+      promptDe: "Wir klettern mutig zu ___ obersten Krater.",
+      promptHint: "der Krater + preposition 'zu' (always dative)",
+      options: ["der", "den", "dem", "das"],
+      correctAnswer: "dem",
+      explanation: "'zu' always takes the dative case: der Krater -> zu dem (zum) Krater.",
+    },
+    {
+      id: "lv1-t7",
+      kind: "choice",
+      promptDe: "Bei ___ heißen Feuer brauchen wir viel Ausdauer.",
+      promptHint: "das Feuer + preposition 'bei' (always dative)",
+      options: ["dieses", "diesen", "dieser", "diesem"],
+      correctAnswer: "diesem",
+      explanation: "'bei' always takes dative: das Feuer -> bei diesem heißen Feuer.",
+    },
+    {
+      id: "lv1-t8",
+      kind: "choice",
+      promptDe: "Alle Spieler danken ___ klugen Forscherin.",
+      promptHint: "die Forscherin + verb 'danken' (dative)",
+      options: ["der", "die", "dem", "den"],
+      correctAnswer: "der",
+      explanation: "'danken' requires a dative object: die Forscherin -> der klugen Forscherin.",
+    },
+    {
+      id: "lv1-t9",
+      kind: "choice",
+      promptDe: "Nach ___ wilden Lavastrom erreichen wir das Ziel.",
+      promptHint: "der Lavastrom + preposition 'nach' (always dative)",
+      options: ["der", "den", "dem", "des"],
+      correctAnswer: "dem",
+      explanation: "'nach' is a dative preposition: der Lavastrom -> nach dem Lavastrom.",
+    },
+    {
+      id: "lv1-t10",
+      kind: "word_order",
+      promptDe: "Bilde den Dativsatz im Vulkan:",
+      promptHint: "Subject + hilft + dative object + location.",
+      tiles: ["Krater.", "dem", "Mira", "im", "Freund", "hilft"],
+      correctOrder: ["Mira", "hilft", "dem", "Freund", "im", "Krater."],
+      explanation: "'helfen' takes a dative object -> 'Mira hilft dem Freund im Krater.'",
+    },
+  ],
+  "ruins-1": [
+    {
+      id: "ru1-t1",
+      kind: "choice",
+      promptDe: "Gestern ___ wir über die alte Tempelmauer geklettert.",
+      promptHint: "Auxiliary verb for 'klettern' (movement)",
+      options: ["haben", "sind", "seid", "hat"],
+      correctAnswer: "sind",
+      explanation: "Movement verbs like 'klettern' take 'sein' in Perfekt -> wir sind geklettert.",
+    },
+    {
+      id: "ru1-t2",
+      kind: "choice",
+      promptDe: "Lina hat in der Ruine eine goldene Karte ___.",
+      promptHint: "Partizip II of 'finden' (irregular)",
+      options: ["gefindet", "finden", "gefunden", "fand"],
+      correctAnswer: "gefunden",
+      explanation: "'finden' is irregular -> Partizip II is 'gefunden'.",
+    },
+    {
+      id: "ru1-t3",
+      kind: "choice",
+      promptDe: "Wir haben endlich den geheimen Ausgang ___.",
+      promptHint: "Partizip II of 'entdecken' (inseparable prefix ent-)",
+      options: ["geentdeckt", "entdeckt", "entdecken", "entdeckte"],
+      correctAnswer: "entdeckt",
+      explanation: "Verbs with inseparable prefix 'ent-' never take 'ge-' -> entdeckt.",
+    },
+    {
+      id: "ru1-t4",
+      kind: "choice",
+      promptDe: "Der Forscher ___ schnell durch den langen Korridor gelaufen.",
+      promptHint: "'laufen' expresses movement -> auxiliary 'sein'",
+      options: ["hat", "ist", "sind", "haben"],
+      correctAnswer: "ist",
+      explanation: "Movement verb 'laufen' takes 'sein' -> ist gelaufen.",
+    },
+    {
+      id: "ru1-t5",
+      kind: "choice",
+      promptDe: "Das schwere Steintor hat sich plötzlich ___.",
+      promptHint: "Partizip II of 'öffnen' (regular)",
+      options: ["geöffnen", "geöffnet", "öffnet", "öffnen"],
+      correctAnswer: "geöffnet",
+      explanation: "Regular verb 'öffnen' forms Partizip II as 'geöffnet'.",
+    },
+    {
+      id: "ru1-t6",
+      kind: "choice",
+      promptDe: "Wie lange ___ ihr gestern im alten Tempel geblieben?",
+      promptHint: "'bleiben' always takes 'sein' in Perfekt!",
+      options: ["habt", "seid", "sind", "hat"],
+      correctAnswer: "seid",
+      explanation: "'bleiben' is a classic 'sein' verb -> ihr seid geblieben.",
+    },
+    {
+      id: "ru1-t7",
+      kind: "choice",
+      promptDe: "Er hat die alten Symbole an der Säule genau ___.",
+      promptHint: "Partizip II of 'studieren' (-ieren, no ge-)",
+      options: ["gestudiert", "studiert", "studieren", "studierte"],
+      correctAnswer: "studiert",
+      explanation: "Verbs ending in -ieren never take 'ge-' -> studiert.",
+    },
+    {
+      id: "ru1-t8",
+      kind: "choice",
+      promptDe: "Anna ___ einen seltsamen Schatten im Hof gesehen.",
+      promptHint: "'sehen' takes auxiliary 'haben'",
+      options: ["ist", "hat", "sind", "hatte"],
+      correctAnswer: "hat",
+      explanation: "With a direct object, 'sehen' uses 'haben' -> Anna hat gesehen.",
+    },
+    {
+      id: "ru1-t9",
+      kind: "choice",
+      promptDe: "Der goldene Schlüssel ist spurlos im Sand ___.",
+      promptHint: "Partizip II of 'verschwinden' (prefix ver-)",
+      options: ["geverschwunden", "verschwunden", "verschwindet", "verschwand"],
+      correctAnswer: "verschwunden",
+      explanation: "Inseparable prefix 'ver-' takes no 'ge-' -> verschwunden.",
+    },
+    {
+      id: "ru1-t10",
+      kind: "word_order",
+      promptDe: "Ordne den Perfektsatz in der Ruine:",
+      promptHint: "Subject + haben (pos. 2) + object + Partizip II (end).",
+      tiles: ["entdeckt.", "alte", "Wir", "Ruine", "die", "haben"],
+      correctOrder: ["Wir", "haben", "die", "alte", "Ruine", "entdeckt."],
+      explanation: "In Perfekt, the auxiliary sits in position 2 ('haben') and Partizip II ends the clause ('entdeckt.').",
+    },
+  ],
+  "ruins-2": [
+    {
+      id: "ru2-t1",
+      kind: "choice",
+      promptDe: "Wir gehen weiter, ___ der alte Tempel sehr dunkel ist.",
+      promptHint: "Contrast ('although') with verb at the end",
+      options: ["obwohl", "und", "oder", "denn"],
+      correctAnswer: "obwohl",
+      explanation: "'obwohl' expresses contrast and pushes the conjugated verb ('ist') to the end.",
+    },
+    {
+      id: "ru2-t2",
+      kind: "choice",
+      promptDe: "Leon glaubt, ___ sich hinter der Mauer ein Schatz versteckt.",
+      promptHint: "Indirect statement after 'glauben'",
+      options: ["wenn", "dass", "weil", "obwohl"],
+      correctAnswer: "dass",
+      explanation: "'dass' (that) introduces a statement clause -> Leon glaubt, dass ...",
+    },
+    {
+      id: "ru2-t3",
+      kind: "choice",
+      promptDe: "Die Ruine glänzt golden, ___ die Abendsonne hell scheint.",
+      promptHint: "Reason with verb at the end ('scheint' is last!)",
+      options: ["denn", "weil", "aber", "sondern"],
+      correctAnswer: "weil",
+      explanation: "Because 'scheint' sits at the end of the clause, use 'weil' (not 'denn').",
+    },
+    {
+      id: "ru2-t4",
+      kind: "choice",
+      promptDe: "Pass gut auf, wenn du die schwere Steintür ___!",
+      promptHint: "Verb form for 'du' at the end of the wenn-clause",
+      options: ["öffnest", "öffnet", "öffne", "öffnen"],
+      correctAnswer: "öffnest",
+      explanation: "With 'du', the conjugated verb takes -st at the end -> öffnest.",
+    },
+    {
+      id: "ru2-t5",
+      kind: "choice",
+      promptDe: "___ der Sandsturm beginnt, suchen alle schnell Schutz.",
+      promptHint: "Condition / time ('when / if') with verb at the end",
+      options: ["Dass", "Wenn", "Weil", "Denn"],
+      correctAnswer: "Wenn",
+      explanation: "'Wenn' introduces a time or condition clause with the verb at the end.",
+    },
+    {
+      id: "ru2-t6",
+      kind: "choice",
+      promptDe: "Ich hoffe, dass die Forscher das alte Rätsel schnell ___.",
+      promptHint: "Plural verb form for 'die Forscher' at the end",
+      options: ["löst", "lösen", "löse", "löstest"],
+      correctAnswer: "lösen",
+      explanation: "Plural subject 'die Forscher' takes -en at the end -> lösen.",
+    },
+    {
+      id: "ru2-t7",
+      kind: "choice",
+      promptDe: "Die Inschrift sagt, dass die Statue das Tor ___.",
+      promptHint: "3rd person sg. verb form for 'die Statue' at the end",
+      options: ["bewachen", "bewachst", "bewacht", "bewache"],
+      correctAnswer: "bewacht",
+      explanation: "'die Statue' is 3rd person singular -> bewacht.",
+    },
+    {
+      id: "ru2-t8",
+      kind: "choice",
+      promptDe: "Wir rennen über die Brücke, ___ die Zeit fast abgelaufen ist.",
+      promptHint: "Reason with verb at the end (not 'denn')",
+      options: ["weil", "denn", "oder", "aber"],
+      correctAnswer: "weil",
+      explanation: "'weil' pushes the conjugated verb ('ist') to the end of the clause.",
+    },
+    {
+      id: "ru2-t9",
+      kind: "word_order",
+      promptDe: "Ordne den Nebensatz mit 'weil' (Verb ans Ende!):",
+      promptHint: "weil + subject + adverb + verb at the end.",
+      tiles: ["leuchtet.", "weil", "der", "Kristall", "hell"],
+      correctOrder: ["weil", "der", "Kristall", "hell", "leuchtet."],
+      explanation: "After 'weil', the conjugated verb ('leuchtet.') goes to the very end.",
+    },
+    {
+      id: "ru2-t10",
+      kind: "word_order",
+      promptDe: "Ordne den Nebensatz mit 'obwohl':",
+      promptHint: "obwohl + subject + adjective + verb at the end.",
+      tiles: ["ist.", "sehr", "obwohl", "Brücke", "alt", "die"],
+      correctOrder: ["obwohl", "die", "Brücke", "sehr", "alt", "ist."],
+      explanation: "After 'obwohl', the conjugated verb ('ist.') jumps to the very end.",
+    },
+  ],
+  "ruins-3": [
+    {
+      id: "ru3-t1",
+      kind: "choice",
+      promptDe: "Während ___ starken Sandsturms bleiben wir hinter der Säule.",
+      promptHint: "Preposition 'während' takes genitive (der Sandsturm -> des)",
+      options: ["des", "dem", "den", "der"],
+      correctAnswer: "des",
+      explanation: "'während' takes the genitive case: der Sandsturm -> während des Sandsturms.",
+    },
+    {
+      id: "ru3-t2",
+      kind: "choice",
+      promptDe: "Die Gruppe tritt mutig in ___ dunklen Tempel.",
+      promptHint: "Two-way preposition 'in' + direction (Wohin?) -> accusative",
+      options: ["der", "dem", "den", "des"],
+      correctAnswer: "den",
+      explanation: "'treten' indicates movement/direction (Wohin?) -> accusative masculine: in den Tempel.",
+    },
+    {
+      id: "ru3-t3",
+      kind: "choice",
+      promptDe: "Der Wächter steht unbeweglich vor ___ goldenen Altar.",
+      promptHint: "Two-way preposition 'vor' + location (Wo?) -> dative",
+      options: ["den", "dem", "der", "des"],
+      correctAnswer: "dem",
+      explanation: "'stehen' indicates a static location (Wo?) -> dative masculine: vor dem Altar.",
+    },
+    {
+      id: "ru3-t4",
+      kind: "choice",
+      promptDe: "Im letzten Raum begegnen wir ___ alten Wächter.",
+      promptHint: "Verb 'begegnen' always takes dative (der Wächter)",
+      options: ["den", "dem", "der", "des"],
+      correctAnswer: "dem",
+      explanation: "'begegnen' requires the dative case: der Wächter -> dem alten Wächter.",
+    },
+    {
+      id: "ru3-t5",
+      kind: "choice",
+      promptDe: "Der Pfeil hat die steinerne Statue zum Glück nicht ___.",
+      promptHint: "Partizip II of 'zerstören' (inseparable prefix zer-)",
+      options: ["gezerstört", "zerstört", "zerstören", "zerstorte"],
+      correctAnswer: "zerstört",
+      explanation: "Verbs with inseparable prefix 'zer-' never take 'ge-' -> zerstört.",
+    },
+    {
+      id: "ru3-t6",
+      kind: "choice",
+      promptDe: "Zum Glück ___ wir der großen Falle rechtzeitig entkommen.",
+      promptHint: "'entkommen' takes auxiliary 'sein' in Perfekt",
+      options: ["haben", "sind", "seid", "waren"],
+      correctAnswer: "sind",
+      explanation: "'entkommen' expresses movement/change of state -> wir sind entkommen.",
+    },
+    {
+      id: "ru3-t7",
+      kind: "choice",
+      promptDe: "Wir warten hier, ___ die Sonne über der Ruine aufgeht.",
+      promptHint: "Subordinating conjunction meaning 'until'",
+      options: ["bis", "denn", "aber", "oder"],
+      correctAnswer: "bis",
+      explanation: "'bis' (until) is a subordinating conjunction sending 'aufgeht' to the end.",
+    },
+    {
+      id: "ru3-t8",
+      kind: "choice",
+      promptDe: "Niemand weiß, ___ sich hinter dem Thron eine Geheimtür befindet.",
+      promptHint: "Indirect yes/no question -> 'ob' (whether)",
+      options: ["dass", "weil", "ob", "denn"],
+      correctAnswer: "ob",
+      explanation: "'ob' (whether) introduces an indirect yes/no question with the verb at the end.",
+    },
+    {
+      id: "ru3-t9",
+      kind: "word_order",
+      promptDe: "Ordne den Nebensatz mit 'nachdem' (Verb ans Ende!):",
+      promptHint: "nachdem + subject + object + Partizip II + auxiliary.",
+      tiles: ["hat.", "nachdem", "gelöst", "Mira", "Rätsel", "das"],
+      correctOrder: ["nachdem", "Mira", "das", "Rätsel", "gelöst", "hat."],
+      explanation: "After 'nachdem', the conjugated auxiliary ('hat.') goes to the very end.",
+    },
+    {
+      id: "ru3-t10",
+      kind: "word_order",
+      promptDe: "Ordne den Final-Satz im Perfekt (Satzklammer!):",
+      promptHint: "Subject + haben (pos. 2) + object + Partizip II (end).",
+      tiles: ["gerettet.", "Wir", "den", "haben", "Tempel", "großen"],
+      correctOrder: ["Wir", "haben", "den", "großen", "Tempel", "gerettet."],
+      explanation: "Main clause Perfekt: 'Wir' + 'haben' (pos. 2) + object + 'gerettet.' at the end.",
+    },
+  ],
+};
+
+function findWorldVariantTask(worldLevelId: string, taskId: string): GrammarTask | null {
+  const list = WORLD_QUIZ_VARIANTS[worldLevelId];
+  if (!list) return null;
+  return list.find((t) => t.id === taskId) || null;
+}
+
+export function getWorldLevelTasks(worldLevelId: string, fallbackGrammarLevel: number): GrammarTask[] {
+  const variant = WORLD_QUIZ_VARIANTS[worldLevelId];
+  if (variant) return variant.map((t) => ({ ...t }));
+  const clamped = Math.max(1, Math.min(GERMAN_GRAMMAR_STATIONS.length, Math.trunc(fallbackGrammarLevel || 1)));
+  return GERMAN_GRAMMAR_STATIONS[clamped - 1].tasks.map((t) => ({ ...t }));
+}
+
+export function getPublicWorldLevelStation(
+  worldLevelId: string,
+  fallbackGrammarLevel: number,
+): PublicGrammarStation {
+  const clamped = Math.max(1, Math.min(GERMAN_GRAMMAR_STATIONS.length, Math.trunc(fallbackGrammarLevel || 1)));
+  const base = GERMAN_GRAMMAR_STATIONS[clamped - 1];
+  const tasks = getWorldLevelTasks(worldLevelId, clamped);
+  return {
+    id: `${base.id}--${worldLevelId}`,
+    level: base.level,
+    title: base.title,
+    placeName: base.placeName,
+    topicDe: base.topicDe,
+    topicEn: base.topicEn,
+    accentColor: base.accentColor,
+    x: base.x,
+    z: base.z,
+    passingScore: base.passingScore,
+    isHardcore: Boolean(base.isHardcore),
+    tasks: tasks.map((task) => {
+      const hintDe = TASK_DE_META[task.id]?.hintDe || task.promptHint;
+      return task.kind === "choice"
+        ? {
+            id: task.id,
+            kind: "choice",
+            promptDe: task.promptDe,
+            promptHint: task.promptHint,
+            promptHintDe: hintDe,
+            options: task.options,
+          }
+        : {
+            id: task.id,
+            kind: "word_order",
+            promptDe: task.promptDe,
+            promptHint: task.promptHint,
+            promptHintDe: hintDe,
+            tiles: task.tiles,
+          };
+    }),
+  };
+}
+
+export function evaluateWorldTaskAnswer(
+  worldLevelId: string,
+  fallbackGrammarLevel: number,
+  taskId: string,
+  rawAnswer: unknown,
+): {
+  ok: true;
+  correct: boolean;
+  explanation: string;
+  explanationDe: string;
+  correctAnswerDisplay: string;
+} | {
+  ok: false;
+  error: string;
+} {
+  const clamped = Math.max(1, Math.min(GERMAN_GRAMMAR_STATIONS.length, Math.trunc(fallbackGrammarLevel || 1)));
+  const base = GERMAN_GRAMMAR_STATIONS[clamped - 1];
+  const task =
+    findWorldVariantTask(worldLevelId, taskId) ||
+    base.tasks.find((t) => t.id === taskId) ||
+    null;
+  if (!task) return { ok: false, error: "Task not found." };
+  const explanationDe = TASK_DE_META[task.id]?.explanationDe || task.explanation;
+
+  if (task.kind === "choice") {
+    const submitted = normalizeAnswerString(rawAnswer).toLowerCase();
+    const expected = task.correctAnswer.toLowerCase();
+    return {
+      ok: true,
+      correct: submitted === expected,
+      explanation: task.explanation,
+      explanationDe,
+      correctAnswerDisplay: task.correctAnswer,
+    };
+  }
+
+  const submittedTokens = Array.isArray(rawAnswer)
+    ? rawAnswer.map((t) => normalizeAnswerString(t)).filter(Boolean)
+    : normalizeAnswerString(rawAnswer)
+        .split(" ")
+        .filter(Boolean);
+  const expectedSentence = task.correctOrder.join(" ");
+  const submittedLower = submittedTokens.join(" ").toLowerCase();
+  const isAccepted =
+    submittedLower === expectedSentence.toLowerCase() ||
+    (task.acceptedOrders || []).some((order) => order.join(" ").toLowerCase() === submittedLower);
+  return {
+    ok: true,
+    correct: isAccepted,
+    explanation: task.explanation,
+    explanationDe,
+    correctAnswerDisplay: expectedSentence,
+  };
+}
 
 export function getStationById(stationId: string): GrammarStationSpec | null {
   return GERMAN_GRAMMAR_STATIONS.find((s) => s.id === stationId) || null;
@@ -1246,6 +1879,28 @@ const TASK_SKILL_TAG_OVERRIDES: Record<string, GrammarSkillTag> = {
   "l7-t8": "nebensatz",
   "l7-t9": "nebensatz",
   "l7-t10": "perfekt",
+  "ic1-t10": "satzbau",
+  "lv1-t1": "praeposition",
+  "lv1-t2": "praeposition",
+  "lv1-t4": "praeposition",
+  "lv1-t5": "praeposition",
+  "lv1-t6": "praeposition",
+  "lv1-t7": "praeposition",
+  "lv1-t9": "praeposition",
+  "lv1-t10": "satzbau",
+  "ru1-t10": "satzbau",
+  "ru2-t9": "nebensatz",
+  "ru2-t10": "nebensatz",
+  "ru3-t1": "genitiv",
+  "ru3-t2": "praeposition",
+  "ru3-t3": "praeposition",
+  "ru3-t4": "dativ",
+  "ru3-t5": "perfekt",
+  "ru3-t6": "perfekt",
+  "ru3-t7": "nebensatz",
+  "ru3-t8": "nebensatz",
+  "ru3-t9": "nebensatz",
+  "ru3-t10": "perfekt",
 };
 
 const LEVEL_DEFAULT_SKILL_TAG: Record<number, GrammarSkillTag> = {
@@ -1270,6 +1925,12 @@ export function getTaskSkillTag(
     if (task.kind === "word_order" && level <= 5) return "satzbau";
     return LEVEL_DEFAULT_SKILL_TAG[level] || "artikel";
   }
+
+  if (task.id.startsWith("ic1-")) return "praesens";
+  if (task.id.startsWith("lv1-")) return "dativ";
+  if (task.id.startsWith("ru1-")) return "perfekt";
+  if (task.id.startsWith("ru2-")) return "nebensatz";
+  if (task.id.startsWith("ru3-")) return "satzbau";
 
   return task.kind === "word_order" ? "satzbau" : "artikel";
 }
@@ -1637,6 +2298,451 @@ export function getBonusTaskPool(level: number): BonusGrammarTask[] {
   const minLevel = Math.max(1, clamped - 1);
   const maxLevel = Math.min(7, clamped);
   return BONUS_GRAMMAR_TASKS.filter((task) => task.level >= minLevel && task.level <= maxLevel);
+}
+
+// ---------------------------------------------------------------------------
+// Wave 3 — 3-Lane Sorting Gauntlet, Visual Preposition SVG & Micro-Dialogues
+// ---------------------------------------------------------------------------
+
+export interface SortingGauntletItem {
+  id: string;
+  labelDe: string;
+  lane: string;
+  explanationDe: string;
+}
+
+export interface SortingGauntletSet {
+  id: string;
+  titleDe: string;
+  skillTag: GrammarSkillTag;
+  lanes: string[];
+  items: SortingGauntletItem[];
+}
+
+export const SORTING_GAUNTLET_SETS: SortingGauntletSet[] = [
+  {
+    id: "sort-artikel",
+    titleDe: "Artikel-Sortierer: der / die / das",
+    skillTag: "artikel",
+    lanes: ["der", "die", "das"],
+    items: [
+      { id: "sa-1", labelDe: "___ Hund", lane: "der", explanationDe: "‚Hund‘ ist maskulin Singular → der Hund." },
+      { id: "sa-2", labelDe: "___ Sonne", lane: "die", explanationDe: "Nomen auf -e sind oft feminin → die Sonne." },
+      { id: "sa-3", labelDe: "___ Mädchen", lane: "das", explanationDe: "Alle Nomen auf -chen sind neutral → das Mädchen." },
+      { id: "sa-4", labelDe: "___ Lehrer", lane: "der", explanationDe: "Personen auf -er sind meist maskulin → der Lehrer." },
+      { id: "sa-5", labelDe: "___ Bäume (Pl.)", lane: "die", explanationDe: "Alle Plural-Nomen im Nominativ nehmen ‚die‘ → die Bäume." },
+      { id: "sa-6", labelDe: "___ Buch", lane: "das", explanationDe: "‚Buch‘ ist neutral Singular → das Buch." },
+      { id: "sa-7", labelDe: "___ Vulkan", lane: "der", explanationDe: "‚Vulkan‘ ist maskulin → der Vulkan." },
+      { id: "sa-8", labelDe: "___ Brücke", lane: "die", explanationDe: "‚Brücke‘ endet auf -e und ist feminin → die Brücke." },
+      { id: "sa-9", labelDe: "___ Rätsel", lane: "das", explanationDe: "‚Rätsel‘ ist neutral → das Rätsel." },
+    ],
+  },
+  {
+    id: "sort-kasus",
+    titleDe: "Kasus-Weiche: Akkusativ / Dativ",
+    skillTag: "praeposition",
+    lanes: ["Akkusativ", "Dativ"],
+    items: [
+      { id: "sk-1", labelDe: "mit ___ Bus (dem)", lane: "Dativ", explanationDe: "‚mit‘ verlangt immer den Dativ → mit dem Bus." },
+      { id: "sk-2", labelDe: "Ich suche ___ Stift (den)", lane: "Akkusativ", explanationDe: "‚suchen‘ verlangt ein Akkusativobjekt → den Stift." },
+      { id: "sk-3", labelDe: "Tim hilft ___ Kindern (den)", lane: "Dativ", explanationDe: "‚helfen‘ steht immer mit Dativ → den Kindern." },
+      { id: "sk-4", labelDe: "Es gibt ___ Roboter (einen)", lane: "Akkusativ", explanationDe: "‚es gibt‘ löst immer Akkusativ aus → einen Roboter." },
+      { id: "sk-5", labelDe: "nach ___ Unterricht (dem)", lane: "Dativ", explanationDe: "‚nach‘ ist eine Dativ-Präposition → nach dem Unterricht." },
+      { id: "sk-6", labelDe: "Wir brauchen ___ Tisch (einen)", lane: "Akkusativ", explanationDe: "‚brauchen‘ verlangt den Akkusativ → einen Tisch." },
+      { id: "sk-7", labelDe: "Das Buch liegt auf ___ Turm (dem)", lane: "Dativ", explanationDe: "Statischer Ort (Wo?) nach ‚auf‘ → Dativ (dem)." },
+      { id: "sk-8", labelDe: "Er legt das Seil auf ___ Stein (den)", lane: "Akkusativ", explanationDe: "Richtung (Wohin?) nach ‚auf‘ → Akkusativ (den)." },
+    ],
+  },
+  {
+    id: "sort-perfekt-aux",
+    titleDe: "Perfekt-Express: haben / sein",
+    skillTag: "perfekt",
+    lanes: ["haben", "sein"],
+    items: [
+      { id: "sp-1", labelDe: "___ gespielt", lane: "haben", explanationDe: "Aktivität ohne Ortswechsel → haben gespielt." },
+      { id: "sp-2", labelDe: "___ gegangen", lane: "sein", explanationDe: "Bewegung von A nach B → ist gegangen." },
+      { id: "sp-3", labelDe: "___ geschrieben", lane: "haben", explanationDe: "Transitives Verb mit Objekt → haben geschrieben." },
+      { id: "sp-4", labelDe: "___ gefahren", lane: "sein", explanationDe: "Ortswechsel mit ‚fahren‘ → ist gefahren." },
+      { id: "sp-5", labelDe: "___ eingeschlafen", lane: "sein", explanationDe: "Zustandswechsel (wach → schlafend) → ist eingeschlafen." },
+      { id: "sp-6", labelDe: "___ gekocht", lane: "haben", explanationDe: "Handlung ohne Ortswechsel → haben gekocht." },
+      { id: "sp-7", labelDe: "___ geblieben", lane: "sein", explanationDe: "Ausnahme ‚bleiben‘ bildet Perfekt mit ‚sein‘ → ist geblieben." },
+      { id: "sp-8", labelDe: "___ fotografiert", lane: "haben", explanationDe: "Handlung mit Objekt → haben fotografiert." },
+    ],
+  },
+];
+
+export type PrepositionRelation =
+  | "auf"
+  | "unter"
+  | "in"
+  | "neben"
+  | "hinter"
+  | "vor"
+  | "über"
+  | "zwischen";
+
+export interface PrepositionSvgTask {
+  id: string;
+  relation: PrepositionRelation;
+  caseType: "akkusativ" | "dativ";
+  skillTag: GrammarSkillTag;
+  promptDe: string;
+  options: string[];
+  correctAnswer: string;
+  explanationDe: string;
+}
+
+export const PREPOSITION_SVG_TASKS: PrepositionSvgTask[] = [
+  {
+    id: "prep-1",
+    relation: "auf",
+    caseType: "dativ",
+    skillTag: "praeposition",
+    promptDe: "Wo liegt die Kugel? Die Kugel liegt ___ dem Würfel.",
+    options: ["auf", "unter", "neben", "hinter"],
+    correctAnswer: "auf",
+    explanationDe: "Statische Lage oben auf der Fläche (Wo?) → ‚auf‘ + Dativ (dem Würfel).",
+  },
+  {
+    id: "prep-2",
+    relation: "unter",
+    caseType: "dativ",
+    skillTag: "praeposition",
+    promptDe: "Wo versteckt sich der Stern? Der Stern liegt ___ dem Würfel.",
+    options: ["auf", "unter", "über", "vor"],
+    correctAnswer: "unter",
+    explanationDe: "Direkt darunter (Wo?) → ‚unter‘ + Dativ (dem Würfel).",
+  },
+  {
+    id: "prep-3",
+    relation: "in",
+    caseType: "akkusativ",
+    skillTag: "praeposition",
+    promptDe: "Wohin springt der Ball? Der Ball springt ___ den Würfel.",
+    options: ["in", "neben", "hinter", "zwischen"],
+    correctAnswer: "in",
+    explanationDe: "Bewegung ins Innere (Wohin?) → ‚in‘ + Akkusativ (den Würfel).",
+  },
+  {
+    id: "prep-4",
+    relation: "neben",
+    caseType: "dativ",
+    skillTag: "praeposition",
+    promptDe: "Wo steht die Figur? Die Figur steht ___ dem Würfel.",
+    options: ["auf", "in", "neben", "über"],
+    correctAnswer: "neben",
+    explanationDe: "Seitlich daneben (Wo?) → ‚neben‘ + Dativ (dem Würfel).",
+  },
+  {
+    id: "prep-5",
+    relation: "hinter",
+    caseType: "akkusativ",
+    skillTag: "praeposition",
+    promptDe: "Wohin rollt der Ball? Der Ball rollt ___ den Würfel.",
+    options: ["vor", "hinter", "unter", "in"],
+    correctAnswer: "hinter",
+    explanationDe: "Richtung nach hinten (Wohin?) → ‚hinter‘ + Akkusativ (den Würfel).",
+  },
+  {
+    id: "prep-6",
+    relation: "vor",
+    caseType: "dativ",
+    skillTag: "praeposition",
+    promptDe: "Wo wartet der Läufer? Der Läufer wartet ___ dem Würfel.",
+    options: ["hinter", "vor", "über", "zwischen"],
+    correctAnswer: "vor",
+    explanationDe: "Feste Position davor (Wo?) → ‚vor‘ + Dativ (dem Würfel).",
+  },
+  {
+    id: "prep-7",
+    relation: "über",
+    caseType: "akkusativ",
+    skillTag: "praeposition",
+    promptDe: "Wohin fliegt der Pfeil? Der Pfeil fliegt ___ den Würfel.",
+    options: ["unter", "in", "über", "neben"],
+    correctAnswer: "über",
+    explanationDe: "Bewegung oben hinweg (Wohin?) → ‚über‘ + Akkusativ (den Würfel).",
+  },
+  {
+    id: "prep-8",
+    relation: "zwischen",
+    caseType: "dativ",
+    skillTag: "praeposition",
+    promptDe: "Wo schwebt der Kristall? Der Kristall schwebt ___ den beiden Würfeln.",
+    options: ["auf", "unter", "hinter", "zwischen"],
+    correctAnswer: "zwischen",
+    explanationDe: "In der Mitte von zwei Objekten (Wo?) → ‚zwischen‘ + Dativ Plural (den Würfeln).",
+  },
+];
+
+export interface MicroDialogueTask {
+  id: string;
+  level: number;
+  skillTag: GrammarSkillTag;
+  speakerA: string;
+  lineA: string;
+  lineBTemplate: string;
+  options: string[];
+  correctAnswer: string;
+  explanationDe: string;
+}
+
+export const MICRO_DIALOGUE_TASKS: MicroDialogueTask[] = [
+  {
+    id: "dlg-1",
+    level: 1,
+    skillTag: "artikel",
+    speakerA: "Totem-Wächter",
+    lineA: "Stopp! Wie heißt der richtige Artikel für ‚Mädchen‘?",
+    lineBTemplate: "Das ist leicht: ___ Mädchen liest ein Buch!",
+    options: ["Der", "Die", "Das", "Den"],
+    correctAnswer: "Das",
+    explanationDe: "Nomen auf -chen sind im Deutschen immer neutral → Das Mädchen.",
+  },
+  {
+    id: "dlg-2",
+    level: 2,
+    skillTag: "praesens",
+    speakerA: "Bäckerin",
+    lineA: "Hilfst du mir kurz? Was machst du jeden Morgen?",
+    lineBTemplate: "Ich ___ immer frische Brötchen zum Frühstück.",
+    options: ["kaufe", "kaufst", "kauft", "kaufen"],
+    correctAnswer: "kaufe",
+    explanationDe: "Mit ‚ich‘ enden regelmäßige Verben im Präsens auf -e → ich kaufe.",
+  },
+  {
+    id: "dlg-3",
+    level: 3,
+    skillTag: "akkusativ",
+    speakerA: "Eis-Golem",
+    lineA: "Was brauchst du, um über meine Brücke zu kommen?",
+    lineBTemplate: "Ich brauche ___ warmen Schal und Mut!",
+    options: ["ein", "eine", "einen", "einem"],
+    correctAnswer: "einen",
+    explanationDe: "Nach ‚brauchen‘ steht der Akkusativ maskulin: der Schal → einen warmen Schal.",
+  },
+  {
+    id: "dlg-4",
+    level: 4,
+    skillTag: "dativ",
+    speakerA: "Lava-Forscherin",
+    lineA: "Wem hast du gestern den roten Helm gegeben?",
+    lineBTemplate: "Ich habe ihn ___ kleinen Bruder gegeben.",
+    options: ["mein", "meinen", "meinem", "meiner"],
+    correctAnswer: "meinem",
+    explanationDe: "Der Empfänger steht im Dativ maskulin → meinem kleinen Bruder.",
+  },
+  {
+    id: "dlg-5",
+    level: 5,
+    skillTag: "perfekt",
+    speakerA: "Ruinen-Bote",
+    lineA: "Wie seid ihr so schnell durch den Tempel gekommen?",
+    lineBTemplate: "Wir ___ ohne Pause bis zum Tor gerannt!",
+    options: ["haben", "sind", "seid", "hatten"],
+    correctAnswer: "sind",
+    explanationDe: "‚rennen‘ drückt eine schnelle Bewegung aus → Perfekt mit ‚sein‘ (wir sind gerannt).",
+  },
+  {
+    id: "dlg-6",
+    level: 6,
+    skillTag: "nebensatz",
+    speakerA: "Meister-Drache",
+    lineA: "Warum rennst du weiter, obwohl der Boden brennt?",
+    lineBTemplate: "Ich renne weiter, ___ ich die Krone gewinnen will!",
+    options: ["denn", "weil", "aber", "oder"],
+    correctAnswer: "weil",
+    explanationDe: "Das konjugierte Verb ‚will‘ steht am Satzende → subord. Konjunktion ‚weil‘.",
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Wave 3 — Leitner Spaced-Repetition "Fehler-Tresor" (Boxes 1–5)
+// ---------------------------------------------------------------------------
+
+export const LEITNER_INTERVALS_MS: Record<number, number> = {
+  1: 0,
+  2: 24 * 60 * 60 * 1000,
+  3: 3 * 24 * 60 * 60 * 1000,
+  4: 7 * 24 * 60 * 60 * 1000,
+  5: 14 * 24 * 60 * 60 * 1000,
+};
+
+export interface LeitnerEntry {
+  box: 1 | 2 | 3 | 4 | 5;
+  attempts: number;
+  correctCount: number;
+  lastReviewedMs: number;
+  nextDueMs: number;
+}
+
+export type LeitnerState = Record<string, LeitnerEntry>;
+
+export function createLeitnerState(initial?: Record<string, Partial<LeitnerEntry>>): LeitnerState {
+  const state: LeitnerState = {};
+  if (!initial || typeof initial !== "object") return state;
+  for (const [id, raw] of Object.entries(initial)) {
+    if (!id || !raw) continue;
+    const rawBox = Math.trunc(Number(raw.box) || 1);
+    const box = Math.max(1, Math.min(5, rawBox)) as 1 | 2 | 3 | 4 | 5;
+    state[id] = {
+      box,
+      attempts: Math.max(0, Math.trunc(Number(raw.attempts) || 0)),
+      correctCount: Math.max(0, Math.trunc(Number(raw.correctCount) || 0)),
+      lastReviewedMs: Number.isFinite(raw.lastReviewedMs) ? Number(raw.lastReviewedMs) : 0,
+      nextDueMs: Number.isFinite(raw.nextDueMs) ? Number(raw.nextDueMs) : 0,
+    };
+  }
+  return state;
+}
+
+export function recordLeitnerResult(
+  state: LeitnerState,
+  itemId: string,
+  correct: boolean,
+  nowMs: number = Date.now(),
+): LeitnerState {
+  const prev = state[itemId];
+  const prevBox = prev ? prev.box : 1;
+  const nextBox = (correct ? Math.min(5, prevBox + 1) : 1) as 1 | 2 | 3 | 4 | 5;
+  const interval = LEITNER_INTERVALS_MS[nextBox] ?? 0;
+  return {
+    ...state,
+    [itemId]: {
+      box: nextBox,
+      attempts: (prev ? prev.attempts : 0) + 1,
+      correctCount: (prev ? prev.correctCount : 0) + (correct ? 1 : 0),
+      lastReviewedMs: nowMs,
+      nextDueMs: correct ? nowMs + interval : nowMs,
+    },
+  };
+}
+
+export function getLeitnerDueIds(state: LeitnerState, nowMs: number = Date.now()): string[] {
+  return Object.entries(state)
+    .filter(([, entry]) => entry.nextDueMs <= nowMs)
+    .sort((a, b) => a[1].box - b[1].box || a[1].nextDueMs - b[1].nextDueMs || a[0].localeCompare(b[0]))
+    .map(([id]) => id);
+}
+
+// ---------------------------------------------------------------------------
+// Wave 4 — Diagnostic Adaptive Scaffolding & Kasus Color Cues
+// ---------------------------------------------------------------------------
+
+export interface KasusCueMeta {
+  labelDe: string;
+  color: string;
+  bgColor: string;
+  questionWord: string;
+}
+
+export const KASUS_CUE_COLORS: Record<"nominativ" | "akkusativ" | "dativ" | "genitiv", KasusCueMeta> = {
+  nominativ: {
+    labelDe: "Nominativ",
+    color: "#2563eb",
+    bgColor: "rgba(37, 99, 235, 0.14)",
+    questionWord: "Wer oder was?",
+  },
+  akkusativ: {
+    labelDe: "Akkusativ",
+    color: "#ea580c",
+    bgColor: "rgba(234, 88, 12, 0.14)",
+    questionWord: "Wen oder was?",
+  },
+  dativ: {
+    labelDe: "Dativ",
+    color: "#7c3aed",
+    bgColor: "rgba(124, 58, 237, 0.14)",
+    questionWord: "Wem?",
+  },
+  genitiv: {
+    labelDe: "Genitiv",
+    color: "#16a34a",
+    bgColor: "rgba(22, 163, 74, 0.14)",
+    questionWord: "Wessen?",
+  },
+};
+
+export function getKasusCueColor(skillTag: string): KasusCueMeta | null {
+  const key = String(skillTag || "").toLowerCase();
+  if (key === "artikel" || key === "nominativ") return KASUS_CUE_COLORS.nominativ;
+  if (key === "akkusativ") return KASUS_CUE_COLORS.akkusativ;
+  if (key === "dativ" || key === "praeposition") return KASUS_CUE_COLORS.dativ;
+  if (key === "genitiv") return KASUS_CUE_COLORS.genitiv;
+  return null;
+}
+
+export interface IsomorphicTaskMatch {
+  source: "station" | "world_variant" | "bonus";
+  skillTag: GrammarSkillTag;
+  id: string;
+  promptDe: string;
+  promptHintDe: string;
+  explanationDe: string;
+  task: GrammarTask | BonusGrammarTask;
+}
+
+export function getIsomorphicTaskForSkill(
+  skillTag: GrammarSkillTag,
+  excludeIds: Iterable<string> = [],
+): IsomorphicTaskMatch | null {
+  const excluded = new Set<string>(excludeIds);
+
+  for (const st of GERMAN_GRAMMAR_STATIONS) {
+    for (const task of st.tasks) {
+      if (excluded.has(task.id)) continue;
+      if (getTaskSkillTag(task) !== skillTag) continue;
+      const meta = TASK_DE_META[task.id];
+      return {
+        source: "station",
+        skillTag,
+        id: task.id,
+        promptDe: task.promptDe,
+        promptHintDe: meta?.hintDe || task.promptHint,
+        explanationDe: meta?.explanationDe || task.explanation,
+        task,
+      };
+    }
+  }
+
+  for (const variantList of Object.values(WORLD_QUIZ_VARIANTS)) {
+    for (const task of variantList) {
+      if (excluded.has(task.id)) continue;
+      if (getTaskSkillTag(task) !== skillTag) continue;
+      const meta = TASK_DE_META[task.id];
+      return {
+        source: "world_variant",
+        skillTag,
+        id: task.id,
+        promptDe: task.promptDe,
+        promptHintDe: meta?.hintDe || task.promptHint,
+        explanationDe: meta?.explanationDe || task.explanation,
+        task,
+      };
+    }
+  }
+
+  for (const task of BONUS_GRAMMAR_TASKS) {
+    if (excluded.has(task.id)) continue;
+    if (task.skillTag !== skillTag) continue;
+    const hintDe =
+      task.kind === "morph_cloze"
+        ? task.promptHintDe
+        : task.kind === "sentence_transform"
+          ? task.targetHintDe
+          : task.promptDe;
+    return {
+      source: "bonus",
+      skillTag,
+      id: task.id,
+      promptDe: task.promptDe,
+      promptHintDe: hintDe,
+      explanationDe: task.explanationDe,
+      task,
+    };
+  }
+
+  return null;
 }
 
 

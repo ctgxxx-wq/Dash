@@ -32,14 +32,35 @@ import {
   signClassroomSessionCookie,
   verifyClassroomSessionCookie,
 } from "./security";
-import { checkMathQuizAnswer, generateMathQuizQuestion } from "./math_quiz";
+import {
+  checkMathQuizAnswer,
+  generateFractionTileChallenge,
+  generateMathQuizQuestion,
+  generateNumberLineChallenge,
+} from "./math_quiz";
 import { encodeQrMatrix, renderQrSvg } from "./qr_svg";
 import {
   GERMAN_GRAMMAR_STATIONS,
+  KASUS_CUE_COLORS,
+  LEITNER_INTERVALS_MS,
+  MICRO_DIALOGUE_TASKS,
+  PREPOSITION_SVG_TASKS,
+  SORTING_GAUNTLET_SETS,
   TOTAL_GRAMMAR_LEVELS,
   VOCAB_ORBS_BY_LEVEL,
+  WORLD_QUIZ_VARIANTS,
+  createLeitnerState,
+  evaluateStationSubmission,
   evaluateTaskAnswer,
+  evaluateWorldTaskAnswer,
+  getIsomorphicTaskForSkill,
+  getKasusCueColor,
+  getLeitnerDueIds,
   getPublicStations,
+  getPublicWorldLevelStation,
+  getTaskSkillTag,
+  getWorldLevelTasks,
+  recordLeitnerResult,
 } from "./german_curriculum";
 import {
   WORLDS,
@@ -1953,6 +1974,249 @@ test("Wave 1 P0 regressions: climb summit pads reach yTop, jungle-2/3 bridge cp1
         );
       }
     }
+  }
+});
+
+test("Wave 1 & 3 regression: first-attempt grading separation, acceptedOrders, and Mistake Review fallback metadata", () => {
+  // 1. Public stations must expose bilingual promptHint & promptHintDe while stripping answers/explanations
+  const pubStations = getPublicStations();
+  for (const st of pubStations) {
+    for (const task of st.tasks) {
+      const raw = task as Record<string, unknown>;
+      assert.ok(task.promptHint.trim().length > 0, `Public task ${task.id} must include promptHint`);
+      assert.ok(task.promptHintDe.trim().length > 0, `Public task ${task.id} must include promptHintDe`);
+      assert.equal("correctAnswer" in raw, false, `Public task ${task.id} must not expose correctAnswer`);
+      assert.equal("correctOrder" in raw, false, `Public task ${task.id} must not expose correctOrder`);
+      assert.equal("explanation" in raw, false, `Public task ${task.id} must not expose explanation`);
+      assert.equal("explanationDe" in raw, false, `Public task ${task.id} must not expose explanationDe`);
+    }
+  }
+
+  // 2. Mistake Review fallback metadata: wrong/empty answers always return safe non-empty answer + explanations
+  for (const st of GERMAN_GRAMMAR_STATIONS) {
+    for (const task of st.tasks) {
+      const wrongEval = evaluateTaskAnswer(st.id, task.id, "");
+      assert.equal(wrongEval.ok, true);
+      if (wrongEval.ok) {
+        assert.equal(wrongEval.correct, false, `Empty answer must fail on ${task.id}`);
+        assert.ok(wrongEval.correctAnswerDisplay.trim().length > 0, `Missing correctAnswerDisplay on ${task.id}`);
+        assert.ok(wrongEval.explanation.trim().length > 4, `Missing explanation on ${task.id}`);
+        assert.ok(wrongEval.explanationDe.trim().length > 4, `Missing explanationDe on ${task.id}`);
+      }
+    }
+  }
+
+  // 3. First-attempt grading logic must reflect true accuracy (no inflation to 10/10 or 3 stars)
+  const st1 = GERMAN_GRAMMAR_STATIONS[0];
+  const makeAnswers = (correctCountTarget: number): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    st1.tasks.forEach((task, idx) => {
+      if (idx < correctCountTarget) {
+        out[task.id] = task.kind === "choice" ? task.correctAnswer : task.correctOrder;
+      } else {
+        out[task.id] = task.kind === "choice" ? "__wrong__" : ["wrong", "order."];
+      }
+    });
+    return out;
+  };
+
+  const six = evaluateStationSubmission(st1.id, makeAnswers(6));
+  assert.equal(six.ok, true);
+  if (six.ok) {
+    assert.equal(six.evaluation.correctCount, 6);
+    assert.equal(six.evaluation.passed, false);
+    assert.equal(six.evaluation.stars, 0);
+  }
+
+  const seven = evaluateStationSubmission(st1.id, makeAnswers(7));
+  assert.equal(seven.ok, true);
+  if (seven.ok) {
+    assert.equal(seven.evaluation.correctCount, 7);
+    assert.equal(seven.evaluation.passed, true);
+    assert.equal(seven.evaluation.stars, 1);
+  }
+
+  const eight = evaluateStationSubmission(st1.id, makeAnswers(8));
+  assert.equal(eight.ok, true);
+  if (eight.ok) {
+    assert.equal(eight.evaluation.correctCount, 8);
+    assert.equal(eight.evaluation.passed, true);
+    assert.equal(eight.evaluation.stars, 2);
+  }
+
+  const ten = evaluateStationSubmission(st1.id, makeAnswers(10));
+  assert.equal(ten.ok, true);
+  if (ten.ok) {
+    assert.equal(ten.evaluation.correctCount, 10);
+    assert.equal(ten.evaluation.passed, true);
+    assert.equal(ten.evaluation.stars, 3);
+  }
+
+  // 4. Multi-order acceptedOrders grading works for l4-t10, l5-t10, l6-t10
+  assert.equal(
+    evaluateTaskAnswer("lvl-4-dativ", "l4-t10", ["Der", "Trainer", "dankt", "dem", "Sportler", "freundlich."]).ok &&
+      (evaluateTaskAnswer("lvl-4-dativ", "l4-t10", ["Der", "Trainer", "dankt", "dem", "Sportler", "freundlich."]) as { correct: boolean }).correct,
+    true,
+  );
+  assert.equal(
+    (evaluateTaskAnswer("lvl-5-perfekt", "l5-t10", ["Wir", "haben", "ein", "Lied", "zusammen", "gesungen."]) as { correct: boolean }).correct,
+    true,
+  );
+  assert.equal(
+    (evaluateTaskAnswer("lvl-6-nebensaetze", "l6-t10", ["dass", "heute", "unser", "Team", "stark", "spielt."]) as { correct: boolean }).correct,
+    true,
+  );
+});
+
+test("Wave 3 regression: all 5 previously duplicated world quizzes are distinct, bilingual, and valid", () => {
+  const previouslyDuplicatedPairs: Array<[string, string, number]> = [
+    ["ice_cave-1", "jungle-2", 2],
+    ["lava_volcano-1", "ice_cave-2", 4],
+    ["ruins-1", "ice_cave-3", 5],
+    ["ruins-2", "lava_volcano-2", 6],
+    ["ruins-3", "lava_volcano-3", 7],
+  ];
+
+  for (const [variantId, baseId, grammarLevel] of previouslyDuplicatedPairs) {
+    assert.ok(WORLD_QUIZ_VARIANTS[variantId], `Expected dedicated quiz variant for ${variantId}`);
+    const variantTasks = getWorldLevelTasks(variantId, grammarLevel);
+    const baseTasks = getWorldLevelTasks(baseId, grammarLevel);
+
+    assert.equal(variantTasks.length, 10, `${variantId} must have 10 tasks`);
+    assert.equal(baseTasks.length, 10, `${baseId} must have 10 tasks`);
+
+    const baseIds = new Set(baseTasks.map((t) => t.id));
+    const basePrompts = new Set(baseTasks.map((t) => t.promptDe));
+    for (const task of variantTasks) {
+      assert.equal(baseIds.has(task.id), false, `${variantId} task ID ${task.id} must not duplicate ${baseId}`);
+      assert.equal(basePrompts.has(task.promptDe), false, `${variantId} prompt "${task.promptDe}" must not duplicate ${baseId}`);
+      assert.ok(getTaskSkillTag(task).length > 0, `Task ${task.id} must map to a skill tag`);
+
+      if (task.kind === "choice") {
+        assert.equal(task.options.length, 4, `${task.id} must have 4 options`);
+        assert.equal(new Set(task.options).size, 4, `${task.id} options must be distinct`);
+        assert.ok(task.options.includes(task.correctAnswer), `${task.id} correctAnswer must be in options`);
+        const okEval = evaluateWorldTaskAnswer(variantId, grammarLevel, task.id, task.correctAnswer);
+        assert.equal(okEval.ok, true);
+        if (okEval.ok) assert.equal(okEval.correct, true);
+      } else {
+        assert.deepEqual(
+          [...task.tiles].sort(),
+          [...task.correctOrder].sort(),
+          `${task.id} tiles must match correctOrder tokens`,
+        );
+        const okEval = evaluateWorldTaskAnswer(variantId, grammarLevel, task.id, task.correctOrder);
+        assert.equal(okEval.ok, true);
+        if (okEval.ok) assert.equal(okEval.correct, true);
+      }
+
+      const wrongEval = evaluateWorldTaskAnswer(variantId, grammarLevel, task.id, "__wrong__");
+      assert.equal(wrongEval.ok, true);
+      if (wrongEval.ok) {
+        assert.equal(wrongEval.correct, false);
+        assert.ok(wrongEval.correctAnswerDisplay.trim().length > 0);
+        assert.ok(wrongEval.explanation.trim().length > 4);
+        assert.ok(wrongEval.explanationDe.trim().length > 4);
+      }
+    }
+
+    const pubStation = getPublicWorldLevelStation(variantId, grammarLevel);
+    assert.equal(pubStation.tasks.length, 10);
+    for (const pt of pubStation.tasks) {
+      assert.ok(pt.promptHint.trim().length > 0 && pt.promptHintDe.trim().length > 0);
+    }
+  }
+});
+
+test("Wave 3 regression: math quiz never emits (0 × b) hints and unlocks Level 7 difficulty", () => {
+  for (let lvl = 1; lvl <= 7; lvl++) {
+    for (let i = 0; i < 60; i++) {
+      const q = generateMathQuizQuestion(lvl);
+      assert.equal(q.hint.includes("(0 ×"), false, `Level ${lvl} hint must not contain (0 ×: ${q.hint}`);
+      assert.equal(q.hintDe.includes("(0 ×"), false, `Level ${lvl} hintDe must not contain (0 ×: ${q.hintDe}`);
+      assert.ok(q.options.includes(q.correctAnswer));
+    }
+  }
+});
+
+test("Wave 3 & 4: sorting gauntlet, preposition SVG tasks, micro-dialogues, Leitner Fehler-Tresor, isomorphic scaffolding, and touch-native math", () => {
+  // 1. SORTING_GAUNTLET_SETS (der/die/das, Akkusativ/Dativ, haben/sein)
+  assert.equal(SORTING_GAUNTLET_SETS.length, 3);
+  for (const set of SORTING_GAUNTLET_SETS) {
+    assert.ok(set.lanes.length >= 2);
+    assert.ok(set.items.length >= 6);
+    for (const item of set.items) {
+      assert.ok(set.lanes.includes(item.lane), `${item.id} lane ${item.lane} must be in ${set.id}`);
+      assert.ok(item.explanationDe.trim().length > 6, `${item.id} must include explanationDe`);
+    }
+  }
+
+  // 2. PREPOSITION_SVG_TASKS (all 8 spatial relations)
+  assert.equal(PREPOSITION_SVG_TASKS.length, 8);
+  const rels = new Set(PREPOSITION_SVG_TASKS.map((t) => t.relation));
+  for (const req of ["auf", "unter", "in", "neben", "hinter", "vor", "über", "zwischen"]) {
+    assert.ok(rels.has(req as (typeof PREPOSITION_SVG_TASKS)[number]["relation"]), `Missing preposition ${req}`);
+  }
+  for (const pt of PREPOSITION_SVG_TASKS) {
+    assert.ok(pt.caseType === "akkusativ" || pt.caseType === "dativ");
+    assert.equal(pt.options.length, 4);
+    assert.ok(pt.options.includes(pt.correctAnswer));
+    assert.ok(pt.explanationDe.trim().length > 6);
+  }
+
+  // 3. MICRO_DIALOGUE_TASKS
+  assert.ok(MICRO_DIALOGUE_TASKS.length >= 6);
+  for (const dlg of MICRO_DIALOGUE_TASKS) {
+    assert.ok(dlg.speakerA.length > 0 && dlg.lineA.length > 0 && dlg.lineBTemplate.includes("___"));
+    assert.equal(dlg.options.length, 4);
+    assert.ok(dlg.options.includes(dlg.correctAnswer));
+    assert.ok(dlg.explanationDe.trim().length > 6);
+  }
+
+  // 4. Leitner Spaced-Repetition "Fehler-Tresor"
+  const t0 = 1_700_000_000_000;
+  let lState = createLeitnerState();
+  lState = recordLeitnerResult(lState, "l1-t1", true, t0);
+  assert.equal(lState["l1-t1"].box, 2);
+  assert.equal(lState["l1-t1"].nextDueMs, t0 + LEITNER_INTERVALS_MS[2]);
+  assert.deepEqual(getLeitnerDueIds(lState, t0), []);
+  assert.deepEqual(getLeitnerDueIds(lState, t0 + LEITNER_INTERVALS_MS[2]), ["l1-t1"]);
+
+  // Promote up to max box 5
+  lState = recordLeitnerResult(lState, "l1-t1", true, t0 + 1);
+  lState = recordLeitnerResult(lState, "l1-t1", true, t0 + 2);
+  lState = recordLeitnerResult(lState, "l1-t1", true, t0 + 3);
+  lState = recordLeitnerResult(lState, "l1-t1", true, t0 + 4);
+  assert.equal(lState["l1-t1"].box, 5);
+
+  // Wrong answer demotes back to box 1 and becomes immediately due
+  lState = recordLeitnerResult(lState, "l1-t1", false, t0 + 10);
+  assert.equal(lState["l1-t1"].box, 1);
+  assert.deepEqual(getLeitnerDueIds(lState, t0 + 10), ["l1-t1"]);
+
+  // 5. Diagnostic Adaptive Scaffolding & Kasus cues
+  const firstDativ = getIsomorphicTaskForSkill("dativ");
+  assert.ok(firstDativ && firstDativ.skillTag === "dativ");
+  const nextDativ = getIsomorphicTaskForSkill("dativ", [firstDativ.id]);
+  assert.ok(nextDativ && nextDativ.id !== firstDativ.id);
+  const genitivCue = getKasusCueColor("genitiv");
+  assert.deepEqual(genitivCue, KASUS_CUE_COLORS.genitiv);
+  assert.equal(getKasusCueColor("akkusativ")?.labelDe, "Akkusativ");
+  assert.equal(getKasusCueColor("dativ")?.labelDe, "Dativ");
+  assert.equal(getKasusCueColor("artikel")?.labelDe, "Nominativ");
+
+  // 6. Touch-native math formats
+  for (let lvl = 1; lvl <= 7; lvl++) {
+    const nl = generateNumberLineChallenge(lvl);
+    assert.ok(nl.max > nl.min);
+    assert.ok(nl.target >= nl.min && nl.target <= nl.max);
+    assert.ok(nl.tolerance > 0 && nl.promptDe.length > 4 && nl.hintDe.length > 4);
+
+    const ft = generateFractionTileChallenge(lvl);
+    assert.ok(ft.denominator >= 2);
+    assert.ok(ft.numerator >= 1 && ft.numerator < ft.denominator);
+    assert.equal(ft.totalTiles % ft.denominator, 0);
+    assert.ok(ft.promptDe.length > 4 && ft.hintDe.length > 4);
   }
 });
 

@@ -14,11 +14,13 @@ import { t } from "../i18n.js";
 import { PALETTE, Vox, buildVoxelMesh } from "./vox.js";
 import {
   buildRunnerCourse,
+  computeTimeTrialMedals,
   evaluateChoiceWallCollisions,
   evaluateCourseGates,
   evaluateEnemyCollisions,
   evaluateObstacleCollisions,
   evaluateSolidBlockCollisions,
+  evaluateSyntaxRelayState,
   evaluateWordSwitchStep,
   findGrabbableVine,
   getActiveClimbZone,
@@ -35,6 +37,7 @@ import {
   getSpikeTrapStateAt,
   getSpinnerAngle,
   getVineTipPositionAt,
+  resolveTimeTrialMedal,
   sampleCourseSurfaceAt,
   sampleCourseTrackProgress,
 } from "../../src/runner_course.ts";
@@ -690,9 +693,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
+  let ecoShadowsEnabled = isTouchDevice;
   renderer.shadowMap.enabled = !isSoftwareGl;
   if (!isSoftwareGl) {
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = ecoShadowsEnabled ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   }
 
   const scene = new THREE.Scene();
@@ -713,7 +717,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   sunLight.position.set(24, 42, 22);
   if (!isSoftwareGl) {
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(1024, 1024);
+    const shadowSize = ecoShadowsEnabled ? 512 : 1024;
+    sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     sunLight.shadow.camera.near = 4;
     sunLight.shadow.camera.far = 110;
     sunLight.shadow.camera.left = -22;
@@ -740,18 +745,18 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     depthWrite: false,
     uniforms: skyUniforms,
     vertexShader: `
-      varying vec3 vLocalPos;
+      varying vec3 vWorldDir;
       void main() {
-        vLocalPos = position;
+        vWorldDir = normalize((modelMatrix * vec4(position, 0.0)).xyz);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: `
       uniform vec3 uTopColor;
       uniform vec3 uHorizonColor;
-      varying vec3 vLocalPos;
+      varying vec3 vWorldDir;
       void main() {
-        float h = clamp(normalize(vLocalPos).y * 1.45, 0.0, 1.0);
+        float h = clamp(normalize(vWorldDir).y * 1.45, 0.0, 1.0);
         gl_FragColor = vec4(mix(uHorizonColor, uTopColor, pow(h, 0.68)), 1.0);
       }
     `,
@@ -835,7 +840,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   particleInst.frustumCulled = false;
   scene.add(particleInst);
 
-  // Shared lightweight geometry/material for floating 3-phase boss HP crystal pips
+  // Shared lightweight geometry/material for floating 3-phase boss HP crystal pips & weakpoint shield ring
   const bossPipGeo = new THREE.OctahedronGeometry(0.24, 0);
   const bossPipMat = new THREE.MeshStandardMaterial({
     color: "#fbbf24",
@@ -844,6 +849,51 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     roughness: 0.25,
     metalness: 0.4,
   });
+  const bossShieldGeo = new THREE.TorusGeometry(1.75, 0.085, 8, 24);
+  const bossShieldMat = new THREE.MeshBasicMaterial({
+    color: "#fbbf24",
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+
+  // Shared template geometry/material for InstancedMesh stars (cuts 100+ draw calls to 1 on iPad Safari!)
+  const starTemplateVox = new Vox(606);
+  starTemplateVox.box(-1, -2, -1, 2, 3, 2, "gold", 0.45);
+  starTemplateVox.box(-2, -1, -1, 3, 2, 2, "gold", 0.45);
+  starTemplateVox.put(0, 3, 0, "amber", 0.6);
+  starTemplateVox.put(0, -3, 0, "amber", 0.6);
+  starTemplateVox.put(-3, 0, 0, "amber", 0.6);
+  starTemplateVox.put(3, 0, 0, "amber", 0.6);
+  const starTemplateMesh = buildVoxelMesh(starTemplateVox, {
+    scale: 0.19,
+    castShadow: false,
+    receiveShadow: false,
+  });
+  const starTemplateGeo = starTemplateMesh.geometry;
+  const starTemplateMat = starTemplateMesh.material;
+  let starInst = null;
+  const starDummy = new THREE.Object3D();
+
+  // Lightweight translucent silhouette for personal-best ghost runner replay
+  const ghostGeo = new THREE.CapsuleGeometry(0.38, 0.72, 6, 12);
+  const ghostMat = new THREE.MeshBasicMaterial({
+    color: "#38bdf8",
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+  const ghostMesh = new THREE.Mesh(ghostGeo, ghostMat);
+  ghostMesh.visible = false;
+  scene.add(ghostMesh);
+
+  let currentMedals = { goldSec: 90, silverSec: 130, bronzeSec: 190, totalDist: 360 };
+  let ghostRecording = [];
+  let ghostRecordAccum = 0;
+  let ghostPlayback = null;
+  let ghostPlaybackSec = Infinity;
+  let platformNodeMap = new Map();
+  let semanticGateEffects = new Map();
 
   const particles = Array.from({ length: MAX_PARTICLES }, () => ({
     active: false,
@@ -955,6 +1005,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   let wordBridgeMissedTasks = new Set();
   let lastSteppedPlateId = null;
   let wordBridgeCooldown = 0;
+  let wordBridgeWrongGraceTimer = 0;
+  let wordBridgeWrongPlateId = null;
   let reportedApproachKey = "";
   let collectedStarIds = new Set();
   let masteryPendingCount = 0;
@@ -1003,6 +1055,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     launchLockTimer: 0,
     wallSlideTimer: 0,
     wallTouchNormal: null,
+    jumpedFromIce: false,
     boostTimer: 0,
     shieldCharges: 0,
     shieldTimer: 0,
@@ -1215,9 +1268,17 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       grp.rotation.y = p.yaw || 0;
 
       const axleMat = createOwnedMaterial({ color: "#1e293b", roughness: 0.45, metalness: 0.35 });
-      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, p.length + 0.5, 10), axleMat);
-      axle.rotation.x = Math.PI * 0.5;
+      const isForwardTilt = p.tiltAxis === "forward";
+      const axleSpan = isForwardTilt ? p.width + 0.5 : p.length + 0.5;
+      const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, axleSpan, 10), axleMat);
+      if (isForwardTilt) {
+        axle.rotation.z = Math.PI * 0.5;
+      } else {
+        axle.rotation.x = Math.PI * 0.5;
+      }
       axle.position.set(0, -p.thickness * 0.92, 0);
+      axle.matrixAutoUpdate = false;
+      axle.updateMatrix();
       grp.add(axle);
 
       const deckPivot = new THREE.Group();
@@ -1429,8 +1490,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     mesh.position.set(p.x, p.y + yTieBreak, p.z);
     mesh.rotation.y = p.yaw || 0;
 
-    // Subtle textured stone/earth trail fascia wrapped over static/normal running decks
-    if (texPack && (p.kind === "static" || p.kind === "normal")) {
+    // Subtle textured stone/earth trail fascia wrapped over static running decks
+    if (texPack && p.kind === "static") {
       const grp = new THREE.Group();
       grp.position.copy(mesh.position);
       grp.rotation.y = mesh.rotation.y;
@@ -1710,6 +1771,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     const isBoss = Boolean(enemy.isBoss);
     const bossMaxHp = isBoss ? Math.max(1, enemy.maxHp || 3) : 1;
     let bossPipGroup = null;
+    let bossShieldRing = null;
     const bossPipMeshes = [];
     const unitScale = (enemy.kind === "roller_golem" ? 0.25 : 0.23) * bossScale;
     const bossPipBaseY = Math.max((enemy.height || 2.55) + 1.1, 9.8 * unitScale + 0.55);
@@ -1726,6 +1788,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         bossPipMeshes.push(pip);
       }
       grp.add(bossPipGroup);
+      bossShieldRing = new THREE.Mesh(bossShieldGeo, bossShieldMat);
+      bossShieldRing.rotation.x = Math.PI * 0.5;
+      bossShieldRing.position.set(0, 1.15 * bossScale, 0);
+      grp.add(bossShieldRing);
     }
 
     return {
@@ -1747,6 +1813,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       bossPipGroup,
       bossPipMeshes,
       bossPipBaseY,
+      bossShieldRing,
     };
   }
 
@@ -1757,15 +1824,21 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     for (let i = 0; i < en.bossPipMeshes.length; i++) {
       en.bossPipMeshes[i].visible = alive && i < en.bossHp;
     }
+    if (en.bossShieldRing) {
+      en.bossShieldRing.visible = alive;
+    }
     if (en.bossPhase === 1) {
       bossPipMat.color.set("#fbbf24");
       bossPipMat.emissive.set("#f59e0b");
+      bossShieldMat.color.set("#fbbf24");
     } else if (en.bossPhase === 2) {
       bossPipMat.color.set("#fb923c");
       bossPipMat.emissive.set("#ea580c");
+      bossShieldMat.color.set("#fb923c");
     } else {
       bossPipMat.color.set("#fb7185");
       bossPipMat.emissive.set("#e11d48");
+      bossShieldMat.color.set("#fb7185");
     }
   }
 
@@ -1804,12 +1877,14 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       en.bossEngaged = true;
     }
     if (!en.bossEngaged && !en.bossDefeated) return null;
+    const phaseLabel = en.bossPhase >= 3 ? "enraged" : en.bossPhase === 2 ? "biome_attack" : "patrol";
     return {
       active: !en.bossDefeated && (en.bossEngaged || dist <= 45),
       nameKey: en.enemy.bossNameKey || "",
       hp: en.bossHp,
       maxHp: en.bossMaxHp,
       phase: en.bossPhase,
+      phaseLabel,
       defeated: en.bossDefeated,
     };
   }
@@ -2340,22 +2415,54 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     return { grp, padPlate, obs, popTimer: 0 };
   }
 
-  function buildStarCollectible(c) {
-    const vox = new Vox(606);
-    // Crisp chunky voxel star
-    vox.box(-1, -2, -1, 2, 3, 2, "gold", 0.45);
-    vox.box(-2, -1, -1, 3, 2, 2, "gold", 0.45);
-    vox.put(0, 3, 0, "amber", 0.6);
-    vox.put(0, -3, 0, "amber", 0.6);
-    vox.put(-3, 0, 0, "amber", 0.6);
-    vox.put(3, 0, 0, "amber", 0.6);
-    const mesh = buildVoxelMesh(vox, {
-      scale: 0.19,
-      castShadow: !isSoftwareGl,
-      receiveShadow: false,
-    });
-    mesh.position.set(c.x, c.y, c.z);
-    return { mesh, data: c, collected: false };
+  function buildStarCollectible(c, index = 0) {
+    return { mesh: null, data: c, collected: false, index };
+  }
+
+  function getGhostStorageKey() {
+    if (!currentCourse) return null;
+    const key = currentCourse.worldLevelId || `lvl_${currentCourse.level || 1}`;
+    return `pb_ghost_v1:${key}`;
+  }
+
+  function loadSavedGhost() {
+    ghostPlayback = null;
+    ghostPlaybackSec = Infinity;
+    ghostMesh.visible = false;
+    const k = getGhostStorageKey();
+    if (!k) return;
+    try {
+      const raw = window.localStorage?.getItem(k);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.samples) && parsed.samples.length >= 2 && Number.isFinite(parsed.elapsedSec)) {
+        ghostPlayback = parsed.samples;
+        ghostPlaybackSec = parsed.elapsedSec;
+      }
+    } catch {
+      // Ignore storage errors (Safari private mode / iframe ITP)
+    }
+  }
+
+  function saveGhostIfBest(elapsedSec) {
+    const k = getGhostStorageKey();
+    if (!k || !Number.isFinite(elapsedSec) || elapsedSec <= 0 || ghostRecording.length < 2) {
+      return { isNewPersonalBest: false, personalBestSec: Number.isFinite(ghostPlaybackSec) ? ghostPlaybackSec : null };
+    }
+    if (elapsedSec >= ghostPlaybackSec) {
+      return { isNewPersonalBest: false, personalBestSec: ghostPlaybackSec };
+    }
+    ghostPlayback = ghostRecording.slice();
+    ghostPlaybackSec = elapsedSec;
+    try {
+      window.localStorage?.setItem(
+        k,
+        JSON.stringify({ elapsedSec: Math.round(elapsedSec * 100) / 100, samples: ghostPlayback }),
+      );
+    } catch {
+      // Ignore storage quota/permission errors
+    }
+    return { isNewPersonalBest: true, personalBestSec: elapsedSec };
   }
 
   function buildTntCrateNode(crate) {
@@ -2982,7 +3089,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       // Hanging vine garlands under select main track platforms
       for (let i = 0; i < course.platforms.length; i += 3) {
         const p = course.platforms[i];
-        if (p.kind !== "static" && p.kind !== "normal" && p.kind !== "checkpoint") continue;
+        if (p.kind !== "static" && p.kind !== "checkpoint") continue;
         const yaw = p.yaw || 0;
         const rx = Math.cos(yaw);
         const rz = -Math.sin(yaw);
@@ -3600,7 +3707,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     };
 
     const candidates = (course.platforms || []).filter((p) => {
-      if (p.kind !== "static" && p.kind !== "ice" && p.kind !== "seesaw" && p.kind !== "normal") return false;
+      if (p.kind !== "static" && p.kind !== "ice" && p.kind !== "seesaw") return false;
       if (p.id.includes("corner") || p.id.includes("start") || p.id.includes("laneL") || p.id.includes("laneR")) return false;
       if (p.width < 12) return false;
       if (isNearClimb(p.x, p.y, p.z)) return false;
@@ -3897,6 +4004,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     player.launchLockTimer = 0;
     player.wallSlideTimer = 0;
     player.wallTouchNormal = null;
+    player.jumpedFromIce = false;
     player.boostTimer = 0;
     player.knockTimer = 0;
     player.knockdownTimer = 0;
@@ -4137,7 +4245,14 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     bumperObjects = [];
     enemyNodes = [];
     defeatedEnemyIds = new Set();
+    if (starInst) {
+      scene.remove(starInst);
+      starInst.dispose?.();
+      starInst = null;
+    }
     starObjects = [];
+    platformNodeMap = new Map();
+    semanticGateEffects = new Map();
     tntCrateNodes = [];
     vocabOrbNodes = [];
     gateObjects = [];
@@ -4175,6 +4290,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     for (const p of currentCourse.platforms) {
       const node = buildPlatformNode(p, theme, texPack);
       courseGroup.add(node);
+      platformNodeMap.set(p.id, { mesh: node, platform: p, baseY: node.position.y });
       if (p.kind === "moving") {
         movingPlatformMeshes.push({ mesh: node, platform: p });
       } else if (p.kind === "crumbling" || p.kind === "hex") {
@@ -4253,12 +4369,26 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       enemyNodes.push(en);
     }
 
-    // Build collectible stars
-    for (const c of currentCourse.collectibles) {
-      const st = buildStarCollectible(c);
-      courseGroup.add(st.mesh);
-      starObjects.push(st);
+    // Build collectible stars via a single InstancedMesh (1 draw call!)
+    const starList = currentCourse.collectibles || [];
+    if (starList.length > 0) {
+      starInst = new THREE.InstancedMesh(starTemplateGeo, starTemplateMat, starList.length);
+      starInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      starInst.frustumCulled = false;
+      for (let i = 0; i < starList.length; i++) {
+        const c = starList[i];
+        starObjects.push(buildStarCollectible(c, i));
+        starDummy.position.set(c.x, c.y, c.z);
+        starDummy.rotation.set(0, 0, 0);
+        starDummy.scale.setScalar(1);
+        starDummy.updateMatrix();
+        starInst.setMatrixAt(i, starDummy.matrix);
+      }
+      starInst.instanceMatrix.needsUpdate = true;
+      scene.add(starInst);
     }
+    currentMedals = computeTimeTrialMedals(currentCourse);
+    loadSavedGhost();
 
     // Build 10s countdown TNT math crates
     for (const crate of currentCourse.tntCrates || []) {
@@ -4336,6 +4466,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     wordBridgeMissedTasks = new Set();
     lastSteppedPlateId = null;
     wordBridgeCooldown = 0;
+    wordBridgeWrongGraceTimer = 0;
+    wordBridgeWrongPlateId = null;
     reportedApproachKey = "";
     collectedStarIds = new Set();
     collapsedPlatformIds = new Set();
@@ -4349,6 +4481,16 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       callbacks.onClimbZoneChange?.(null);
     }
     finishReachedSent = false;
+    ghostRecording = [];
+    ghostRecordAccum = 0;
+    ghostMesh.visible = false;
+    for (const [pid, eff] of semanticGateEffects.entries()) {
+      const pn = platformNodeMap.get(pid);
+      if (pn && pn.mesh) {
+        pn.mesh.position.y = eff.baseY;
+      }
+    }
+    semanticGateEffects = new Map();
     tntFocusCrateId = null;
     tntBlastFlight = { active: false, timer: 0, crateId: null };
     camYaw = currentCourse?.spawn?.yaw || 0;
@@ -4359,22 +4501,38 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     mobileSprintHeld = false;
     player.slapCooldown = 0;
     player.knockdownTimer = 0;
+    player.knockTimer = 0;
+    player.hitCooldown = 0;
+    player.jumpPadCooldown = 0;
+    player.launchLockTimer = 0;
+    player.wallSlideTimer = 0;
+    player.wallTouchNormal = null;
+    player.jumpedFromIce = false;
+    player.boostTimer = 0;
+    player.flipTimer = 0;
+    player.waveTimer = 0;
+    player.vineId = null;
+    player.vineCooldown = 0;
+    player.lastVineId = null;
+    player.lastVineCooldown = 0;
     player.stamina = STAMINA_MAX;
     player.staminaRegenDelay = 0;
     player.staminaOverchargeTimer = 0;
     player.staminaExhausted = false;
     player.shieldCharges = 0;
     player.shieldTimer = 0;
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      particles[i].life = 0;
-      pDummy.position.set(0, -100, 0);
-      pDummy.scale.setScalar(0.001);
-      pDummy.updateMatrix();
-      particleInst.setMatrixAt(i, pDummy.matrix);
+    if (particleInst?.instanceMatrix) {
+      for (let i = 0; i < MAX_PARTICLES; i++) {
+        particles[i].life = 0;
+        pDummy.position.set(0, -100, 0);
+        pDummy.scale.setScalar(0.001);
+        pDummy.updateMatrix();
+        particleInst.setMatrixAt(i, pDummy.matrix);
+      }
+      particleInst.instanceMatrix.needsUpdate = true;
     }
-    particleInst.instanceMatrix.needsUpdate = true;
 
-    if (!currentCourse) return;
+    if (!currentCourse || !currentCourse.spawn) return;
     checkpointPos = {
       x: currentCourse.spawn.x,
       y: currentCourse.spawn.y,
@@ -4434,9 +4592,20 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         syncBossPipVisuals(en);
       }
     }
-    for (const st of starObjects) {
-      st.collected = false;
-      st.mesh.visible = true;
+    if (starInst) {
+      for (const st of starObjects) {
+        st.collected = false;
+        starDummy.position.set(st.data.x, st.data.y, st.data.z);
+        starDummy.rotation.set(0, 0, 0);
+        starDummy.scale.setScalar(1);
+        starDummy.updateMatrix();
+        starInst.setMatrixAt(st.index, starDummy.matrix);
+      }
+      starInst.instanceMatrix.needsUpdate = true;
+    } else {
+      for (const st of starObjects) {
+        st.collected = false;
+      }
     }
     for (const tc of tntCrateNodes) {
       tc.state = "ready";
@@ -4711,7 +4880,12 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       mp.mesh.position.set(tr.x, tr.y, tr.z);
     }
     for (const ss of seesawPlatformMeshes) {
-      ss.mesh.rotation.z = getSeesawAngle(ss.platform, t);
+      const angle = getSeesawAngle(ss.platform, t);
+      if (ss.platform.tiltAxis === "forward") {
+        ss.mesh.rotation.x = angle;
+      } else {
+        ss.mesh.rotation.z = angle;
+      }
     }
     for (const cv of conveyorPlatformMeshes) {
       const dirSign = (cv.platform.conveyorSpeed || 0) >= 0 ? 1 : -1;
@@ -4782,6 +4956,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         en.grp.visible = true;
         en.bodyPivot.visible = true;
         if (en.bossPipGroup) en.bossPipGroup.visible = false;
+        if (en.bossShieldRing) en.bossShieldRing.visible = false;
         en.grp.position.x += en.flyVx * dt;
         en.grp.position.y += en.flyVy * dt;
         en.grp.position.z += en.flyVz * dt;
@@ -4817,6 +4992,12 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         en.bossPipGroup.visible = true;
         en.bossPipGroup.position.y = en.bossPipBaseY + Math.sin(t * (2.6 * phaseMul)) * 0.16;
         en.bossPipGroup.rotation.y = t * (1.2 + en.bossPhase * 0.55);
+      }
+      if (en.isBoss && en.bossShieldRing && !en.bossDefeated) {
+        en.bossShieldRing.visible = true;
+        const ringPulse = 1 + Math.sin(t * (2.2 + en.bossPhase * 1.4)) * (0.04 + en.bossPhase * 0.03);
+        en.bossShieldRing.scale.set(ringPulse, ringPulse, 1);
+        en.bossShieldRing.rotation.z = t * (1.1 + en.bossPhase * 0.85);
       }
       if (en.enemy.kind === "roller_golem") {
         const bScale = en.enemy.isBoss ? (en.enemy.bossScale || 1.72) : 1;
@@ -4975,10 +5156,32 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         jp.padPlate.scale.set(1, 1, 1);
       }
     }
-    for (const st of starObjects) {
-      if (st.collected) continue;
-      st.mesh.rotation.y = t * 2.4 + st.data.z * 0.2;
-      st.mesh.position.y = st.data.y + Math.sin(t * 3.1 + st.data.z * 0.3) * 0.14;
+    if (starInst && starObjects.length > 0) {
+      for (let i = 0; i < starObjects.length; i++) {
+        const st = starObjects[i];
+        if (st.collected) {
+          starDummy.position.set(0, -100, 0);
+          starDummy.scale.setScalar(0.001);
+        } else {
+          starDummy.position.set(
+            st.data.x,
+            st.data.y + Math.sin(t * 3.1 + st.data.z * 0.3) * 0.14,
+            st.data.z,
+          );
+          starDummy.rotation.set(0, t * 2.4 + st.data.z * 0.2, 0);
+          starDummy.scale.setScalar(1);
+        }
+        starDummy.updateMatrix();
+        starInst.setMatrixAt(st.index, starDummy.matrix);
+      }
+      starInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Smooth interpolation for Semantic World-Shaping Gate platform shifts
+    for (const [pid, eff] of semanticGateEffects.entries()) {
+      const pn = platformNodeMap.get(pid);
+      if (!pn || !pn.mesh) continue;
+      pn.mesh.position.y = THREE.MathUtils.damp(pn.mesh.position.y, eff.targetY, 5.5, dt);
     }
     for (const tc of tntCrateNodes) {
       if (tc.state === "cooldown") {
@@ -5298,7 +5501,9 @@ export function createRunnerEngine(canvas, callbacks = {}) {
             ? 26
             : player.launchLockTimer > 0
               ? 1.6
-              : 14.5;
+              : player.jumpedFromIce
+                ? 2.8
+                : 14.5;
     const targetVx = wishX * topSpeed;
     const targetVz = wishZ * topSpeed;
     player.vx = THREE.MathUtils.damp(player.vx, targetVx, accel, dt);
@@ -5439,6 +5644,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         player.grounded = false;
         player.standingPlatformId = null;
         player.coyoteTimer = 0;
+        player.jumpedFromIce = isIceGrounded;
         player.jumpsRemaining = 1;
         player.jumpBufferTimer = 0;
         player.squashY = 1.24;
@@ -5503,9 +5709,44 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     let wallSlideEmitNormal = null;
 
     for (let s = 0; s < moveSubsteps; s++) {
+      const prevSubY = player.y;
       player.x += remDx * invSub;
       player.z += remDz * invSub;
       player.y += remDy * invSub;
+
+      // In 2D climb mode, catch top-down ledge landings & rising Y-elevators BEFORE solid-box push-out
+      // so fast falls or rising elevators never eject the runner horizontally off a ledge.
+      if (activeClimbZone && player.vy <= 1.5) {
+        const surfSub = sampleCourseSurfaceAt(
+          currentCourse,
+          player.x,
+          player.y,
+          player.z,
+          PLAYER_RADIUS,
+          courseTime,
+          collapsedPlatformIds,
+          bridgeStepsByTask,
+        );
+        if (surfSub) {
+          const isSubElev =
+            surfSub.platform.kind === "moving" && surfSub.platform.moveAxis === "y";
+          const subElevCatch =
+            isSubElev &&
+            (player.standingPlatformId === surfSub.platform.id ||
+              (prevSubY >= surfSub.surfaceY - 0.55 && player.y <= surfSub.surfaceY + 0.36));
+          const subTol =
+            surfSub.platform.kind === "ramp" || surfSub.platform.kind === "seesaw" ? 0.65 : 0.42;
+          const subTopDown =
+            player.vy <= 0 &&
+            prevSubY >= surfSub.surfaceY - subTol &&
+            player.y <= surfSub.surfaceY + 0.16;
+          if (subTopDown || subElevCatch) {
+            player.y = surfSub.surfaceY;
+            if (player.vy < 0) player.vy = 0;
+            remDy = Math.max(0, remDy);
+          }
+        }
+      }
 
       if (hasSolidBlocks) {
         const solidHit = evaluateSolidBlockCollisions(
@@ -5760,6 +6001,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       player.vy = 0;
       player.grounded = true;
       player.standingPlatformId = surfAfter.platform.id;
+      player.jumpedFromIce = false;
       player.jumpsRemaining = 2;
       player.wallSlideTimer = 0;
       player.wallTouchNormal = null;
@@ -5819,14 +6061,18 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         ? evaluateWordSwitchStep(currentCourse, player.x, player.y, player.z, PLAYER_RADIUS, bridgeStepsByTask)
         : null;
     if (!stepHit) {
+      wordBridgeWrongGraceTimer = 0;
+      wordBridgeWrongPlateId = null;
       if (!player.grounded || !evaluateWordSwitchStep(currentCourse, player.x, player.y, player.z, PLAYER_RADIUS, bridgeStepsByTask)) {
         lastSteppedPlateId = null;
       }
     } else if (stepHit.plate.id !== lastSteppedPlateId && !lockedSwitchPlateIds.has(stepHit.plate.id)) {
-      lastSteppedPlateId = stepHit.plate.id;
       const wn = wordSwitchNodes.find((item) => item.ws.id === stepHit.wordSwitch.id);
       const pNode = wn?.plates.find((item) => item.plate.id === stepHit.plate.id);
       if (stepHit.matched) {
+        wordBridgeWrongGraceTimer = 0;
+        wordBridgeWrongPlateId = null;
+        lastSteppedPlateId = stepHit.plate.id;
         const nextStep = stepHit.stepIndex + 1;
         bridgeStepsByTask.set(stepHit.wordSwitch.taskId, nextStep);
         lockedSwitchPlateIds.add(stepHit.plate.id);
@@ -5866,33 +6112,45 @@ export function createRunnerEngine(canvas, callbacks = {}) {
           });
         }
       } else {
-        const firstAttempt = !wordBridgeMissedTasks.has(stepHit.wordSwitch.taskId);
-        wordBridgeMissedTasks.add(stepHit.wordSwitch.taskId);
-        wordBridgeCooldown = 0.6;
-        bridgeStepsByTask.set(stepHit.wordSwitch.taskId, 0);
-        if (wn) {
-          for (const pl of wn.plates) {
-            pl.locked = false;
-            lockedSwitchPlateIds.delete(pl.plate.id);
+        // Gentle edge-brush grace period (0.22s) so accidental glances don't hard-reset the whole sentence
+        if (wordBridgeWrongPlateId !== stepHit.plate.id) {
+          wordBridgeWrongPlateId = stepHit.plate.id;
+          wordBridgeWrongGraceTimer = 0.22;
+        } else {
+          wordBridgeWrongGraceTimer -= dt;
+        }
+        if (wordBridgeWrongGraceTimer <= 0) {
+          wordBridgeWrongGraceTimer = 0;
+          wordBridgeWrongPlateId = null;
+          lastSteppedPlateId = stepHit.plate.id;
+          const firstAttempt = !wordBridgeMissedTasks.has(stepHit.wordSwitch.taskId);
+          wordBridgeMissedTasks.add(stepHit.wordSwitch.taskId);
+          wordBridgeCooldown = 0.6;
+          bridgeStepsByTask.set(stepHit.wordSwitch.taskId, 0);
+          if (wn) {
+            for (const pl of wn.plates) {
+              pl.locked = false;
+              lockedSwitchPlateIds.delete(pl.plate.id);
+            }
           }
+          for (const bseg of bridgeSegmentNodes) {
+            if (bseg.taskId === stepHit.wordSwitch.taskId) bseg.mesh.visible = false;
+          }
+          if (pNode) pNode.flashTimer = 0.75;
+          player.vy = 6.2;
+          player.grounded = false;
+          spawnParticleBurst(stepHit.plate.x, stepHit.plate.y + 0.5, stepHit.plate.z, 14, "#ef4444", 5.8, 0.5, 1.0);
+          soundFX.playWrong();
+          callbacks.onInWorldGateResult?.({
+            mode: "word_bridge",
+            gateIndex: stepHit.wordSwitch.gateIndex,
+            taskId: stepHit.wordSwitch.taskId,
+            correct: false,
+            firstAttempt,
+            chosen: stepHit.plate.word,
+            wordSwitch: stepHit.wordSwitch,
+          });
         }
-        for (const bseg of bridgeSegmentNodes) {
-          if (bseg.taskId === stepHit.wordSwitch.taskId) bseg.mesh.visible = false;
-        }
-        if (pNode) pNode.flashTimer = 0.75;
-        player.vy = 6.2;
-        player.grounded = false;
-        spawnParticleBurst(stepHit.plate.x, stepHit.plate.y + 0.5, stepHit.plate.z, 14, "#ef4444", 5.8, 0.5, 1.0);
-        soundFX.playWrong();
-        callbacks.onInWorldGateResult?.({
-          mode: "word_bridge",
-          gateIndex: stepHit.wordSwitch.gateIndex,
-          taskId: stepHit.wordSwitch.taskId,
-          correct: false,
-          firstAttempt,
-          chosen: stepHit.plate.word,
-          wordSwitch: stepHit.wordSwitch,
-        });
       }
     }
 
@@ -5960,6 +6218,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         player.grounded = false;
         player.standingPlatformId = null;
         player.coyoteTimer = 0;
+        player.jumpedFromIce = false;
         player.jumpsRemaining = 1; // still keep 1 mid-air double jump after launch!
         player.jumpPadCooldown = 0.35;
         player.launchLockTimer = 0.28;
@@ -6090,13 +6349,32 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       }
     }
 
+    // Soft arena boundary clamp while engaged in a 3-phase boss fight
+    for (const en of enemyNodes) {
+      if (!en.isBoss || !en.bossEngaged || en.bossDefeated) continue;
+      const dxB = player.x - en.enemy.x;
+      const dzB = player.z - en.enemy.z;
+      const dB = Math.hypot(dxB, dzB);
+      if (dB > 16.0 && dB < 22.0) {
+        const s = 16.0 / dB;
+        player.x = en.enemy.x + dxB * s;
+        player.z = en.enemy.z + dzB * s;
+      }
+    }
+
     // Star pickups
     for (const st of starObjects) {
       if (st.collected) continue;
       const d = Math.hypot(player.x - st.data.x, player.y + 0.75 - st.data.y, player.z - st.data.z);
       if (d <= 1.35) {
         st.collected = true;
-        st.mesh.visible = false;
+        if (starInst) {
+          starDummy.position.set(0, -100, 0);
+          starDummy.scale.setScalar(0.001);
+          starDummy.updateMatrix();
+          starInst.setMatrixAt(st.index, starDummy.matrix);
+          starInst.instanceMatrix.needsUpdate = true;
+        }
         collectedStarIds.add(st.data.id);
         starsCollected += 1;
         bonusScore += 100;
@@ -6172,12 +6450,53 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       callbacks.onCheckpointRespawn?.();
     }
 
+    // Personal-best ghost runner recording & replay interpolation
+    if (!finishReachedSent) {
+      ghostRecordAccum += dt;
+      if (ghostRecordAccum >= 0.15 && ghostRecording.length < 1800) {
+        ghostRecordAccum = 0;
+        ghostRecording.push([
+          Math.round(runElapsedSec * 10),
+          Math.round(player.x * 10),
+          Math.round(player.y * 10),
+          Math.round(player.z * 10),
+          Math.round(player.yaw * 10),
+        ]);
+      }
+      if (ghostPlayback && ghostPlayback.length >= 2) {
+        const t10 = runElapsedSec * 10;
+        const lastSample = ghostPlayback[ghostPlayback.length - 1];
+        if (t10 <= lastSample[0]) {
+          let lo = 0;
+          while (lo < ghostPlayback.length - 2 && ghostPlayback[lo + 1][0] < t10) lo++;
+          const a = ghostPlayback[lo];
+          const b = ghostPlayback[lo + 1];
+          const span = Math.max(0.001, b[0] - a[0]);
+          const f = Math.max(0, Math.min(1, (t10 - a[0]) / span));
+          ghostMesh.visible = true;
+          ghostMesh.position.set(
+            (a[1] + (b[1] - a[1]) * f) * 0.1,
+            (a[2] + (b[2] - a[2]) * f) * 0.1 + 0.75,
+            (a[3] + (b[3] - a[3]) * f) * 0.1,
+          );
+          ghostMesh.rotation.y = (a[4] + (b[4] - a[4]) * f) * 0.1;
+        } else {
+          ghostMesh.visible = false;
+        }
+      } else {
+        ghostMesh.visible = false;
+      }
+    }
+
     // Check Finish Crown Crossing
     if (!finishReachedSent && gateCheck.reachedFinish) {
       finishReachedSent = true;
       player.vx = 0;
       player.vz = 0;
       player.waveTimer = 3.0;
+      const medal = resolveTimeTrialMedal(runElapsedSec, currentMedals);
+      const pbInfo = saveGhostIfBest(runElapsedSec);
+      ghostMesh.visible = false;
       spawnParticleBurst(currentCourse.finish.x, currentCourse.finish.y + 2.2, currentCourse.finish.z, 34, "#f4c44e", 9.0, 1.0, 1.35);
       spawnParticleBurst(currentCourse.finish.x, currentCourse.finish.y + 2.4, currentCourse.finish.z, 24, "#5ef28c", 8.5, 0.95, 1.25);
       callbacks.onReachFinish?.({
@@ -6186,6 +6505,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         starsCollected,
         totalStars: starObjects.length,
         bonusScore,
+        medals: currentMedals,
+        medal,
+        personalBestSec: pbInfo.personalBestSec,
+        isNewPersonalBest: pbInfo.isNewPersonalBest,
       });
     }
 
@@ -6416,7 +6739,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
 
     // Keep water plane and sky dome centered under runner across wide winding tracks
     waterMesh.position.set(player.x, -10.8, player.z);
-    skyDome.position.set(player.x, 0, player.z);
+    skyDome.position.set(player.x, player.y * 0.5, player.z);
 
     // Contact shadow follows player vertically
     const hasFloor = player.groundY > -20;
@@ -6596,6 +6919,16 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     },
     resetFinishTrigger() {
       finishReachedSent = false;
+    ghostRecording = [];
+    ghostRecordAccum = 0;
+    ghostMesh.visible = false;
+    for (const [pid, eff] of semanticGateEffects.entries()) {
+      const pn = platformNodeMap.get(pid);
+      if (pn && pn.mesh) {
+        pn.mesh.position.y = eff.baseY;
+      }
+    }
+    semanticGateEffects = new Map();
     },
     triggerComboSurge(durationSec = 2.5) {
       player.boostTimer = Math.max(player.boostTimer, Number(durationSec) || 2.5);
@@ -7186,6 +7519,58 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       debugShowHitboxes = Boolean(enabled);
       rebuildDebugHitboxes();
     },
+    setEcoShadows(enabled) {
+      if (isSoftwareGl) return;
+      ecoShadowsEnabled = Boolean(enabled);
+      renderer.shadowMap.type = ecoShadowsEnabled ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+      const sz = ecoShadowsEnabled ? 512 : 1024;
+      if (sunLight.shadow.mapSize.x !== sz) {
+        sunLight.shadow.mapSize.set(sz, sz);
+        sunLight.shadow.map?.dispose?.();
+        sunLight.shadow.map = null;
+      }
+      renderer.shadowMap.needsUpdate = true;
+    },
+    applySemanticGateEffect(gateId, mode = "raise_bridge") {
+      if (!currentCourse) return { applied: 0, mode };
+      const gate = currentCourse.gates?.find((g) => g.index === gateId || g.id === gateId || g.taskId === gateId);
+      const dy = mode === "lower_ramp" ? -1.4 : mode === "raise_bridge" ? 1.6 : 0.65;
+      let applied = 0;
+      for (const [pid, pn] of platformNodeMap.entries()) {
+        const p = pn.platform;
+        if (p.kind === "moving" || p.kind === "finish" || p.kind === "checkpoint") continue;
+        const nearGate =
+          p.gateIndex === gateId ||
+          (gate && Math.hypot(p.x - gate.x, p.z - gate.z) <= 28.0);
+        if (!nearGate) continue;
+        semanticGateEffects.set(pid, { baseY: pn.baseY, targetY: pn.baseY + dy, mode });
+        spawnParticleBurst(p.x, pn.baseY + 0.6, p.z, 8, mode === "lower_ramp" ? "#38bdf8" : "#5ef28c", 5.0, 0.45, 0.95);
+        applied += 1;
+      }
+      if (mode === "speed_boost_route" || mode === "reveal_shortcuts") {
+        player.boostTimer = Math.max(player.boostTimer, 1.8);
+      }
+      return { applied, mode };
+    },
+    evaluateSyntaxRelay(plates, activatedIds) {
+      const actors = [{ x: player.x, y: player.y, z: player.z }];
+      const peers = remoteMgr?.getPeers?.() || [];
+      for (const peer of peers) {
+        if (peer && Number.isFinite(peer.x) && Number.isFinite(peer.z)) {
+          actors.push({ x: peer.x, y: peer.y || 0, z: peer.z });
+        }
+      }
+      return evaluateSyntaxRelayState(plates || [], actors, activatedIds);
+    },
+    getTimeTrialStatus() {
+      return {
+        medals: currentMedals,
+        elapsedSec: runElapsedSec,
+        currentMedal: resolveTimeTrialMedal(runElapsedSec, currentMedals),
+        personalBestSec: Number.isFinite(ghostPlaybackSec) ? ghostPlaybackSec : null,
+        hasGhost: Boolean(ghostPlayback && ghostPlayback.length >= 2),
+      };
+    },
     getDebugStats() {
       return {
         fps: Math.round(debugFps),
@@ -7223,6 +7608,18 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       particleInst.dispose?.();
       bossPipGeo.dispose();
       bossPipMat.dispose();
+      bossShieldGeo.dispose();
+      bossShieldMat.dispose();
+      if (starInst) {
+        scene.remove(starInst);
+        starInst.dispose?.();
+        starInst = null;
+      }
+      starTemplateGeo.dispose?.();
+      starTemplateMat.dispose?.();
+      scene.remove(ghostMesh);
+      ghostGeo.dispose();
+      ghostMat.dispose();
       roomEnv.dispose?.();
       envRenderTarget.dispose?.();
       envTex.dispose();

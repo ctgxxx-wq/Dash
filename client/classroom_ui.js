@@ -96,6 +96,7 @@ export function createClassroomController({
   onFocusStation,
   onOpenAvatarBuilder,
   onStudentFreshJoined,
+  onFreezeStateChanged,
 } = {}) {
   let stations = [];
   let savedDraft = readJsonStorage(STORAGE_CLASSROOM_KEY);
@@ -133,6 +134,26 @@ export function createClassroomController({
   let analyticsLoading = false;
   let analyticsData = null;
   let analyticsError = "";
+
+  // Wave 4: Freeze & Teach state
+  let freezePromptDraft = "";
+  let freezeNoteDraft = "";
+
+  // Wave 4: Baumeister Challenge Studio state
+  let baumeisterOpen = false;
+  let bmMode = "play"; // "play" | "create" | "stats"
+  let bmLoadCode = "";
+  let bmActiveChallenge = null;
+  let bmPlayIdx = 0;
+  let bmPlayFeedback = "";
+  let bmStats = null;
+  let bmError = "";
+  let bmBusy = false;
+  let bmTitleDraft = "";
+  let bmBiomeDraft = "beach";
+  let bmItemKindDraft = "choice_wall";
+  let bmItemsDraft = [];
+  let bmCreatedCode = "";
 
   // Scrub any legacy pre-upgrade session containing tokens in localStorage
   if (savedDraft && ("hostToken" in savedDraft || "studentToken" in savedDraft || "room" in savedDraft)) {
@@ -313,6 +334,138 @@ export function createClassroomController({
       progress: getProgressState(),
       reconnectRoom,
     });
+  }
+
+  function getFreezeState() {
+    return activeRoom?.freezeState || { active: false, promptDe: "", choices: [] };
+  }
+
+  function renderBaumeisterPanelHtml() {
+    if (!baumeisterOpen) return "";
+    const items = Array.isArray(bmActiveChallenge?.items) ? bmActiveChallenge.items : [];
+    const curItem = items[bmPlayIdx] || null;
+    let bodyHtml = "";
+
+    if (bmMode === "create") {
+      const listHtml = bmItemsDraft.length
+        ? bmItemsDraft
+            .map(
+              (it, i) => `
+              <div class="bm-stat-bar">
+                <span>${i + 1}. <strong>${escapeHtml(it.kind)}</strong> · ${escapeHtml(it.promptDe)}</span>
+                <button type="button" class="cl-btn cl-btn-ghost" data-bm-remove-item="${i}">&times;</button>
+              </div>
+            `,
+            )
+            .join("")
+        : `<div class="cl-analytics-empty">Füge 1–5 Aufgaben hinzu.</div>`;
+      bodyHtml = `
+        <div class="bm-card">
+          <div class="bm-row">
+            <input type="text" class="cl-input" placeholder="Titel der Challenge…" value="${escapeHtml(bmTitleDraft)}" data-bm-title maxlength="60" />
+            <select class="cl-select" data-bm-biome>
+              <option value="beach" ${bmBiomeDraft === "beach" ? "selected" : ""}>Beach</option>
+              <option value="jungle" ${bmBiomeDraft === "jungle" ? "selected" : ""}>Jungle</option>
+              <option value="ice_cave" ${bmBiomeDraft === "ice_cave" ? "selected" : ""}>Ice Cave</option>
+              <option value="lava_volcano" ${bmBiomeDraft === "lava_volcano" ? "selected" : ""}>Lava</option>
+              <option value="ruins" ${bmBiomeDraft === "ruins" ? "selected" : ""}>Ruins</option>
+            </select>
+          </div>
+          <div class="bm-item-box">
+            <div class="bm-row">
+              <select class="cl-select" data-bm-item-kind>
+                <option value="choice_wall" ${bmItemKindDraft === "choice_wall" ? "selected" : ""}>Choice Wall</option>
+                <option value="cloze" ${bmItemKindDraft === "cloze" ? "selected" : ""}>Lückentext (Cloze)</option>
+                <option value="sentence_bridge" ${bmItemKindDraft === "sentence_bridge" ? "selected" : ""}>Satz-Brücke</option>
+              </select>
+              <input type="text" class="cl-input" placeholder="Aufgabentext (DE)…" data-bm-item-prompt maxlength="140" />
+            </div>
+            <input type="text" class="cl-input" placeholder="${bmItemKindDraft === "choice_wall" ? "Optionen mit Komma (z.B. der, die, das)" : bmItemKindDraft === "sentence_bridge" ? "Wörter in richtiger Reihenfolge (Leerzeichen)" : "Hinweis (optional)"}" data-bm-item-extra maxlength="180" />
+            <div class="bm-row">
+              <input type="text" class="cl-input" placeholder="Richtige Antwort…" data-bm-item-answer maxlength="80" />
+              <button type="button" class="cl-btn cl-btn-secondary" data-bm-add-item ${bmItemsDraft.length >= 5 ? "disabled" : ""}>+ Aufgabe</button>
+            </div>
+          </div>
+          <div>${listHtml}</div>
+          <button type="button" class="cl-btn cl-btn-primary" data-bm-publish ${bmBusy || !bmItemsDraft.length ? "disabled" : ""}>
+            Veröffentlichen &amp; Code erstellen
+          </button>
+          ${bmCreatedCode ? `<div class="cl-analytics-empty"><strong>6-Zeichen-Code:</strong> <code>${escapeHtml(bmCreatedCode)}</code></div>` : ""}
+        </div>
+      `;
+    } else if (bmMode === "stats") {
+      const statsArr = Array.isArray(bmStats?.itemStats) ? bmStats.itemStats : [];
+      bodyHtml = `
+        <div class="bm-card">
+          <div class="bm-row">
+            <input type="text" class="cl-input cl-input-code" placeholder="6-ZEICHEN" maxlength="6" value="${escapeHtml(bmLoadCode)}" data-bm-code-input />
+            <button type="button" class="cl-btn cl-btn-secondary" data-bm-load-stats ${bmBusy ? "disabled" : ""}>Statistik laden</button>
+          </div>
+          ${
+            statsArr.length
+              ? statsArr
+                  .map(
+                    (st, i) => `
+                    <div class="bm-stat-bar">
+                      <span>#${i + 1} · ${escapeHtml(st.itemId || "")}</span>
+                      <span class="tabular-nums">${Number(st.misses) || 0} Fehler / ${Number(st.attempts) || 0} Versuche</span>
+                    </div>
+                  `,
+                  )
+                  .join("")
+              : `<div class="cl-analytics-empty">Gib einen Code ein, um Stolperstellen zu sehen.</div>`
+          }
+        </div>
+      `;
+    } else {
+      let playInner = `<div class="cl-analytics-empty">Gib einen 6-Zeichen-Code ein und starte die Challenge.</div>`;
+      if (bmActiveChallenge && curItem) {
+        const answerControls =
+          curItem.kind === "choice_wall" && Array.isArray(curItem.choices)
+            ? `<div class="bm-play-choices">${curItem.choices
+                .map(
+                  (c) =>
+                    `<button type="button" class="cl-btn cl-btn-secondary" data-bm-answer="${escapeHtml(c)}">${escapeHtml(c)}</button>`,
+                )
+                .join("")}</div>`
+            : `<div class="bm-row">
+                <input type="text" class="cl-input" placeholder="${curItem.kind === "sentence_bridge" ? "Satz eintippen…" : "Lücke ausfüllen…"}" data-bm-play-input />
+                <button type="button" class="cl-btn cl-btn-primary" data-bm-submit-text>Prüfen</button>
+              </div>`;
+        playInner = `
+          <div class="bm-item-box">
+            <div class="cl-setting-sub">${escapeHtml(bmActiveChallenge.title)} · Aufgabe ${bmPlayIdx + 1}/${items.length}</div>
+            <strong>${escapeHtml(curItem.promptDe)}</strong>
+            ${answerControls}
+            ${bmPlayFeedback ? `<div class="cl-analytics-empty">${escapeHtml(bmPlayFeedback)}</div>` : ""}
+            <div class="bm-row">
+              ${bmPlayIdx + 1 < items.length ? `<button type="button" class="cl-btn cl-btn-ghost" data-bm-next-item>Weiter →</button>` : ""}
+            </div>
+          </div>
+        `;
+      }
+      bodyHtml = `
+        <div class="bm-card">
+          <div class="bm-row">
+            <input type="text" class="cl-input cl-input-code" placeholder="6-ZEICHEN" maxlength="6" value="${escapeHtml(bmLoadCode)}" data-bm-code-input />
+            <button type="button" class="cl-btn cl-btn-primary" data-bm-load-code ${bmBusy ? "disabled" : ""}>Laden</button>
+          </div>
+          ${playInner}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="bm-panel">
+        <div class="ft-tabs">
+          <button type="button" class="ft-tab-btn ${bmMode === "play" ? "is-active" : ""}" data-bm-mode="play">Spielen</button>
+          <button type="button" class="ft-tab-btn ${bmMode === "create" ? "is-active" : ""}" data-bm-mode="create">Erstellen</button>
+          <button type="button" class="ft-tab-btn ${bmMode === "stats" ? "is-active" : ""}" data-bm-mode="stats">Stolperstellen</button>
+        </div>
+        ${bmError ? `<p class="cl-error" role="alert">${escapeHtml(bmError)}</p>` : ""}
+        ${bodyHtml}
+      </div>
+    `;
   }
 
   function renderClassroomDialog(force = false) {
@@ -534,6 +687,17 @@ export function createClassroomController({
 
                     <div class="cl-analytics-panel">
                       <div class="cl-analytics-head">
+                        <span class="cl-setting-title">Freeze &amp; Besprechen</span>
+                        <button type="button" class="cl-btn ${room.freezeState?.active ? "cl-btn-primary" : "cl-btn-secondary"}" data-cl-toggle-freeze>
+                          ${room.freezeState?.active ? "Fortsetzen" : "Alle iPads pausieren"}
+                        </button>
+                      </div>
+                      <input type="text" class="cl-input" placeholder="Satz / Aufgabe zum Besprechen…" value="${escapeHtml(freezePromptDraft || room.freezeState?.promptDe || "")}" data-cl-freeze-prompt maxlength="200" />
+                      <input type="text" class="cl-input" placeholder="Notiz für die Klasse (optional)…" value="${escapeHtml(freezeNoteDraft || room.freezeState?.note || "")}" data-cl-freeze-note maxlength="200" />
+                    </div>
+
+                    <div class="cl-analytics-panel">
+                      <div class="cl-analytics-head">
                         <button type="button" class="cl-btn cl-btn-secondary cl-analytics-toggle" data-cl-toggle-analytics aria-expanded="${analyticsOpen ? "true" : "false"}">
                           ${analyticsOpen ? "Fehler-Heatmap ausblenden" : "Fehler-Heatmap anzeigen"}
                         </button>
@@ -571,6 +735,15 @@ export function createClassroomController({
               </thead>
               <tbody>${rowsHtml}</tbody>
             </table>
+          </div>
+
+          <div class="cl-analytics-panel">
+            <div class="cl-analytics-head">
+              <button type="button" class="cl-btn cl-btn-secondary cl-analytics-toggle" data-cl-toggle-baumeister aria-expanded="${baumeisterOpen ? "true" : "false"}">
+                ${baumeisterOpen ? "Baumeister Studio ausblenden" : "Baumeister Studio"}
+              </button>
+            </div>
+            ${renderBaumeisterPanelHtml()}
           </div>
 
           <div class="cl-footer">
@@ -1007,6 +1180,12 @@ export function createClassroomController({
           room: data.room,
         });
       }
+      if (data.room.freezeState) {
+        onFreezeStateChanged?.({
+          freezeState: data.room.freezeState,
+          room: data.room,
+        });
+      }
       if (classroomDialogEl?.open) {
         renderClassroomDialog();
       }
@@ -1248,6 +1427,178 @@ export function createClassroomController({
     } finally {
       analyticsLoading = false;
       if (classroomDialogEl?.open) renderClassroomDialog(true);
+    }
+  }
+
+  async function setFreezeState(params = {}) {
+    if (!isHostingRoom() || !activeRoom?.code) return { ok: false };
+    try {
+      const headers = buildHeaders({
+        "content-type": "application/json",
+        "x-meadow-client": "1",
+      });
+      if (hostToken) {
+        headers.Authorization = `Bearer ${hostToken}`;
+      }
+      const res = await fetch(`/api/classroom/${encodeURIComponent(activeRoom.code)}/freeze`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify(params),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        onShowToast?.(data?.error || t("clSettingsFailed"));
+        return { ok: false, error: data?.error };
+      }
+      if (data.room) {
+        activeRoom = data.room;
+      } else if (data.freezeState) {
+        activeRoom = { ...activeRoom, freezeState: data.freezeState };
+      }
+      onFreezeStateChanged?.({
+        freezeState: data.freezeState || activeRoom?.freezeState,
+        room: activeRoom,
+      });
+      if (classroomDialogEl?.open) renderClassroomDialog(true);
+      return { ok: true, freezeState: data.freezeState || activeRoom?.freezeState, room: activeRoom };
+    } catch {
+      onShowToast?.(t("clSettingsFailed"));
+      return { ok: false };
+    }
+  }
+
+  function handleFreezeStateMessage(msg) {
+    if (!msg || !msg.freezeState) return;
+    if (activeRoom && (!msg.roomCode || activeRoom.code === msg.roomCode)) {
+      activeRoom = {
+        ...activeRoom,
+        ...(msg.room && typeof msg.room === "object" ? msg.room : {}),
+        freezeState: msg.freezeState,
+      };
+      if (classroomDialogEl?.open) {
+        renderClassroomDialog();
+      }
+    }
+    onFreezeStateChanged?.({
+      freezeState: msg.freezeState,
+      room: activeRoom,
+    });
+  }
+
+  async function publishBaumeisterChallenge() {
+    bmError = "";
+    if (!bmTitleDraft.trim()) {
+      bmError = "Bitte einen Titel eingeben.";
+      renderClassroomDialog(true);
+      return;
+    }
+    if (!bmItemsDraft.length) {
+      bmError = "Bitte mindestens 1 Aufgabe hinzufügen.";
+      renderClassroomDialog(true);
+      return;
+    }
+    bmBusy = true;
+    renderClassroomDialog(true);
+    try {
+      const res = await fetch("/api/baumeister", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: buildHeaders({ "content-type": "application/json", "x-meadow-client": "1" }),
+        body: JSON.stringify({
+          title: bmTitleDraft.trim(),
+          biome: bmBiomeDraft,
+          authorName: activeStudent?.name || (isHostingRoom() ? "Lehrer" : "Baumeister"),
+          roomCode: activeRoom?.code || undefined,
+          items: bmItemsDraft,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.challenge) {
+        bmError = data?.error || "Challenge konnte nicht erstellt werden.";
+      } else {
+        bmCreatedCode = data.challenge.code;
+        bmLoadCode = data.challenge.code;
+        bmActiveChallenge = data.challenge;
+        bmItemsDraft = [];
+        onShowToast?.(`Baumeister-Code: ${bmCreatedCode}`);
+      }
+    } catch {
+      bmError = "Netzwerkfehler beim Erstellen.";
+    } finally {
+      bmBusy = false;
+      renderClassroomDialog(true);
+    }
+  }
+
+  async function loadBaumeisterChallenge(code) {
+    const clean = normalizeCode(code).slice(0, 6);
+    bmLoadCode = clean;
+    bmError = "";
+    bmPlayFeedback = "";
+    if (clean.length !== 6) {
+      bmError = "Bitte einen 6-stelligen Code eingeben.";
+      renderClassroomDialog(true);
+      return;
+    }
+    bmBusy = true;
+    renderClassroomDialog(true);
+    try {
+      const res = await fetch(`/api/baumeister/${encodeURIComponent(clean)}`, { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok || !data.challenge) {
+        bmError = data?.error || "Challenge nicht gefunden.";
+        bmActiveChallenge = null;
+      } else {
+        bmActiveChallenge = data.challenge;
+        bmPlayIdx = 0;
+      }
+    } catch {
+      bmError = "Netzwerkfehler beim Laden.";
+    } finally {
+      bmBusy = false;
+      renderClassroomDialog(true);
+    }
+  }
+
+  async function loadBaumeisterStats(code) {
+    const clean = normalizeCode(code).slice(0, 6);
+    bmLoadCode = clean;
+    bmError = "";
+    if (clean.length !== 6) {
+      bmError = "Bitte einen 6-stelligen Code eingeben.";
+      renderClassroomDialog(true);
+      return;
+    }
+    bmBusy = true;
+    renderClassroomDialog(true);
+    try {
+      const res = await fetch(`/api/baumeister/${encodeURIComponent(clean)}/stats`, { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        bmError = data?.error || "Statistik nicht gefunden.";
+        bmStats = null;
+      } else {
+        bmStats = data;
+      }
+    } catch {
+      bmError = "Netzwerkfehler beim Laden der Statistik.";
+    } finally {
+      bmBusy = false;
+      renderClassroomDialog(true);
+    }
+  }
+
+  async function recordBaumeisterStumble(code, itemId, correct) {
+    try {
+      await fetch(`/api/baumeister/${encodeURIComponent(code)}/stumble`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: buildHeaders({ "content-type": "application/json", "x-meadow-client": "1" }),
+        body: JSON.stringify({ itemId, correct: Boolean(correct) }),
+      });
+    } catch {
+      // Non-fatal analytics write
     }
   }
 
@@ -1494,7 +1845,11 @@ export function createClassroomController({
     }
     renderClassroomDialog();
     if (!classroomDialogEl.open) {
-      classroomDialogEl.showModal();
+      try {
+        classroomDialogEl.showModal();
+      } catch {
+        classroomDialogEl.setAttribute("open", "");
+      }
     }
     if (isJoinedPlayer() || isHostingRoom()) {
       void refreshRoomFromServer();
@@ -1707,11 +2062,25 @@ export function createClassroomController({
     }
   });
 
+  function safeCloseClassroomDialog() {
+    if (!classroomDialogEl) return;
+    try {
+      if (typeof classroomDialogEl.close === "function" && classroomDialogEl.open) {
+        classroomDialogEl.close();
+      } else {
+        classroomDialogEl.removeAttribute("open");
+      }
+    } catch {
+      classroomDialogEl.removeAttribute("open");
+    }
+  }
+
   classroomDialogEl?.addEventListener("close", () => {
     if (roomRefreshTimer) {
       clearInterval(roomRefreshTimer);
       roomRefreshTimer = null;
     }
+    lastClassroomDialogHtml = "";
   });
 
   classroomDialogEl?.addEventListener("click", (e) => {
@@ -1725,9 +2094,9 @@ export function createClassroomController({
           e.clientX > rect.right ||
           e.clientY < rect.top ||
           e.clientY > rect.bottom;
-        if (outside) classroomDialogEl.close();
+        if (outside) safeCloseClassroomDialog();
       } else {
-        classroomDialogEl.close();
+        safeCloseClassroomDialog();
       }
       return;
     }
@@ -1817,6 +2186,119 @@ export function createClassroomController({
       void fetchHostAnalytics();
       return;
     }
+    if (target.closest("[data-cl-toggle-freeze]")) {
+      const curActive = Boolean(activeRoom?.freezeState?.active);
+      if (curActive) {
+        void setFreezeState({ active: false });
+      } else {
+        const promptInput = classroomDialogEl.querySelector("[data-cl-freeze-prompt]");
+        const noteInput = classroomDialogEl.querySelector("[data-cl-freeze-note]");
+        const pDe = promptInput instanceof HTMLInputElement ? promptInput.value.trim() : freezePromptDraft;
+        const nDe = noteInput instanceof HTMLInputElement ? noteInput.value.trim() : freezeNoteDraft;
+        void setFreezeState({
+          active: true,
+          promptDe: pDe || "Kurze Pause: Schauen wir uns die Aufgabe gemeinsam an!",
+          note: nDe || "",
+        });
+      }
+      return;
+    }
+    if (target.closest("[data-cl-toggle-baumeister]")) {
+      baumeisterOpen = !baumeisterOpen;
+      bmError = "";
+      renderClassroomDialog(true);
+      return;
+    }
+    const bmModeBtn = target.closest("[data-bm-mode]");
+    if (bmModeBtn) {
+      bmMode = bmModeBtn.getAttribute("data-bm-mode") || "play";
+      bmError = "";
+      renderClassroomDialog(true);
+      return;
+    }
+    if (target.closest("[data-bm-add-item]")) {
+      const promptEl = classroomDialogEl.querySelector("[data-bm-item-prompt]");
+      const extraEl = classroomDialogEl.querySelector("[data-bm-item-extra]");
+      const ansEl = classroomDialogEl.querySelector("[data-bm-item-answer]");
+      const promptDe = promptEl instanceof HTMLInputElement ? promptEl.value.trim() : "";
+      const extra = extraEl instanceof HTMLInputElement ? extraEl.value.trim() : "";
+      const answer = ansEl instanceof HTMLInputElement ? ansEl.value.trim() : "";
+      bmError = "";
+      if (!promptDe) {
+        bmError = "Bitte einen Aufgabentext eingeben.";
+      } else if (bmItemKindDraft === "choice_wall") {
+        const choices = extra.split(",").map((s) => s.trim()).filter(Boolean);
+        if (choices.length < 2 || !answer) {
+          bmError = "Mindestens 2 Optionen (Komma) und eine richtige Antwort angeben.";
+        } else {
+          bmItemsDraft.push({ kind: "choice_wall", promptDe, choices, answer });
+        }
+      } else if (bmItemKindDraft === "cloze") {
+        if (!answer) bmError = "Bitte eine richtige Lücken-Antwort eingeben.";
+        else bmItemsDraft.push({ kind: "cloze", promptDe, answer, ...(extra ? { hintDe: extra } : {}) });
+      } else {
+        const correctOrder = extra.split(/\s+/).filter(Boolean);
+        if (correctOrder.length < 2) bmError = "Bitte mindestens 2 Wörter für die Satz-Brücke eingeben.";
+        else bmItemsDraft.push({ kind: "sentence_bridge", promptDe, correctOrder });
+      }
+      renderClassroomDialog(true);
+      return;
+    }
+    const bmRemBtn = target.closest("[data-bm-remove-item]");
+    if (bmRemBtn) {
+      const idx = Number(bmRemBtn.getAttribute("data-bm-remove-item"));
+      if (Number.isInteger(idx)) bmItemsDraft.splice(idx, 1);
+      renderClassroomDialog(true);
+      return;
+    }
+    if (target.closest("[data-bm-publish]")) {
+      void publishBaumeisterChallenge();
+      return;
+    }
+    if (target.closest("[data-bm-load-code]")) {
+      const codeEl = classroomDialogEl.querySelector("[data-bm-code-input]");
+      void loadBaumeisterChallenge(codeEl instanceof HTMLInputElement ? codeEl.value : bmLoadCode);
+      return;
+    }
+    if (target.closest("[data-bm-load-stats]")) {
+      const codeEl = classroomDialogEl.querySelector("[data-bm-code-input]");
+      void loadBaumeisterStats(codeEl instanceof HTMLInputElement ? codeEl.value : bmLoadCode);
+      return;
+    }
+    const bmAnsBtn = target.closest("[data-bm-answer]");
+    if (bmAnsBtn && bmActiveChallenge) {
+      const item = bmActiveChallenge.items?.[bmPlayIdx];
+      const chosen = bmAnsBtn.getAttribute("data-bm-answer") || "";
+      if (item) {
+        const ok = chosen.toLowerCase() === String(item.answer || "").toLowerCase();
+        bmPlayFeedback = ok ? "Richtig!" : `Lösung: ${item.answer || ""}`;
+        void recordBaumeisterStumble(bmActiveChallenge.code, item.id, ok);
+        renderClassroomDialog(true);
+      }
+      return;
+    }
+    if (target.closest("[data-bm-submit-text]") && bmActiveChallenge) {
+      const item = bmActiveChallenge.items?.[bmPlayIdx];
+      const inp = classroomDialogEl.querySelector("[data-bm-play-input]");
+      const val = inp instanceof HTMLInputElement ? inp.value.trim() : "";
+      if (item && val) {
+        const expected =
+          item.kind === "sentence_bridge" && Array.isArray(item.correctOrder)
+            ? item.correctOrder.join(" ")
+            : String(item.answer || "");
+        const ok = val.toLowerCase() === expected.toLowerCase();
+        bmPlayFeedback = ok ? "Richtig!" : `Lösung: ${expected}`;
+        void recordBaumeisterStumble(bmActiveChallenge.code, item.id, ok);
+        renderClassroomDialog(true);
+      }
+      return;
+    }
+    if (target.closest("[data-bm-next-item]") && bmActiveChallenge) {
+      bmPlayIdx = Math.min((bmActiveChallenge.items?.length || 1) - 1, bmPlayIdx + 1);
+      bmPlayFeedback = "";
+      renderClassroomDialog(true);
+      return;
+    }
     if (target.closest("[data-cl-round-start]")) {
       const lvlEl = classroomDialogEl.querySelector("[data-cl-round-level]");
       const durEl = classroomDialogEl.querySelector("[data-cl-round-duration]");
@@ -1886,6 +2368,15 @@ export function createClassroomController({
       const mins = Math.max(2, Math.min(15, Number(el.value) || 7));
       const lbl = classroomDialogEl.querySelector("[data-cl-round-min-val]");
       if (lbl) lbl.textContent = t("roundMinUnit", { min: mins });
+    } else if (el.hasAttribute("data-cl-freeze-prompt")) {
+      freezePromptDraft = el.value;
+    } else if (el.hasAttribute("data-cl-freeze-note")) {
+      freezeNoteDraft = el.value;
+    } else if (el.hasAttribute("data-bm-title")) {
+      bmTitleDraft = el.value;
+    } else if (el.hasAttribute("data-bm-code-input")) {
+      bmLoadCode = normalizeCode(el.value).slice(0, 6);
+      if (el.value !== bmLoadCode) el.value = bmLoadCode;
     }
   });
 
@@ -1899,6 +2390,11 @@ export function createClassroomController({
     } else if (el instanceof HTMLSelectElement && el.hasAttribute("data-cl-round-level")) {
       const lvl = Number(el.value) || 1;
       void controlRound("config", { roundLevel: lvl });
+    } else if (el instanceof HTMLSelectElement && el.hasAttribute("data-bm-biome")) {
+      bmBiomeDraft = el.value;
+    } else if (el instanceof HTMLSelectElement && el.hasAttribute("data-bm-item-kind")) {
+      bmItemKindDraft = el.value;
+      renderClassroomDialog(true);
     }
   });
 
@@ -2197,6 +2693,8 @@ export function createClassroomController({
     checkSingleTask,
     submitCourseCompletion,
     controlRound,
+    setFreezeState,
+    getFreezeState,
     recordRoundFinish,
     addLoungeBonus,
     getRoomContext,
@@ -2212,6 +2710,7 @@ export function createClassroomController({
     handleRoomProgressMessage,
     handleRoomSettingsMessage,
     handleRoundStateMessage,
+    handleFreezeStateMessage,
     syncStudentProfile,
     setStudentNameLocally(newName) {
       if (activeStudent) {

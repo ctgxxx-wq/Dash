@@ -13,6 +13,7 @@ interface UpgradeSocket {
 }
 import { verifyWebSocketOrigin } from "./security";
 import type {
+  ClassroomFreezeState,
   ClassroomRoundState,
   MultiplayerAnim,
   MultiplayerAppearance,
@@ -32,14 +33,14 @@ const MP_POSE_WINDOW_MS = 1_000;
 const MP_MAX_POSES_PER_WINDOW = 26;
 const MP_MIN_PROFILE_INTERVAL_MS = 200;
 const MP_MIN_EMOTE_INTERVAL_MS = 250;
+// Client adds a +50ms transport jitter buffer above these authoritative server limits.
 const MP_MIN_SLAP_INTERVAL_MS = 1_100;
 const MP_MIN_POWER_CAST_INTERVAL_MS = 2_000;
 const MP_HAZARD_TARGET_COOLDOWN_MS = 6_000;
 const MP_MAX_POWER_ENERGY = 100;
 const MP_POWER_BONUS_CREDIT = 25;
-type ExtendedPowerKind = SpectatorPowerKind | "tailwind" | "hint_ping";
 
-const MP_POWER_COSTS: Record<ExtendedPowerKind, number> = {
+const MP_POWER_COSTS: Record<SpectatorPowerKind, number> = {
   boost: 25,
   shield: 25,
   tailwind: 20,
@@ -59,7 +60,7 @@ const MP_VALID_ANIMS = new Set<MultiplayerAnim>([
   "tumble",
 ]);
 const MP_VALID_EMOTES = new Set<MultiplayerEmoteKind>(["wave", "jump", "cheer"]);
-const MP_VALID_POWERS = new Set<ExtendedPowerKind>([
+const MP_VALID_POWERS = new Set<SpectatorPowerKind>([
   "boost",
   "shield",
   "tailwind",
@@ -69,6 +70,7 @@ const MP_VALID_POWERS = new Set<ExtendedPowerKind>([
 ]);
 const MP_RIDE_ID_RE = /^[a-zA-Z0-9_#-]+$/;
 const MP_ROOM_ID_RE = /^[a-zA-Z0-9_-]+$/;
+const MP_WORLD_LEVEL_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
 const MP_ROOM_CODE_RE = /^[A-Z0-9_-]{2,16}$/;
 const MP_STUDENT_ID_RE = /^st-[a-zA-Z0-9_-]{6,32}$/;
 const MP_STYLE_TOKEN_RE = /^[a-zA-Z0-9_-]{1,24}$/;
@@ -116,7 +118,8 @@ function stripMpControlChars(raw: string): string {
 
 function sanitizeMpName(raw: unknown, fallback = ""): string {
   if (typeof raw !== "string") return fallback;
-  return stripMpControlChars(raw).replace(/\s+/g, " ").trim().slice(0, 16);
+  const cleaned = stripMpControlChars(raw).replace(/\s+/g, " ").trim().slice(0, 16);
+  return cleaned || fallback;
 }
 
 function sanitizeMpToken(raw: unknown, re: RegExp, fallback: string): string {
@@ -236,6 +239,14 @@ function sanitizeMpLevel(raw: unknown, fallback = 1): number {
   return Math.max(1, Math.min(20, Math.trunc(raw)));
 }
 
+function sanitizeMpWorldLevelId(raw: unknown, fallback: string | null = null): string | null {
+  if (raw === undefined) return fallback;
+  if (raw === null || raw === "") return null;
+  if (typeof raw !== "string") return fallback;
+  const cleaned = stripMpControlChars(raw).trim().slice(0, 32);
+  return cleaned && MP_WORLD_LEVEL_ID_RE.test(cleaned) ? cleaned : null;
+}
+
 function toPublicPlayerState(state: MultiplayerSocketAttachment): MultiplayerPlayerState {
   return {
     id: state.id,
@@ -244,6 +255,7 @@ function toPublicPlayerState(state: MultiplayerSocketAttachment): MultiplayerPla
     roomCode: state.roomCode || "PUBLIC",
     studentId: state.studentId ?? null,
     level: state.level ?? 1,
+    worldLevelId: state.worldLevelId ?? null,
     mode: state.mode,
     x: state.x,
     y: state.y,
@@ -289,13 +301,16 @@ export class MultiplayerHub {
   private cleanupTimer: ReturnType<typeof setInterval>;
   private isSlapEnabledFn: (roomCode: string) => boolean;
   private getRoomRoundStateFn: (roomCode: string) => ClassroomRoundState | null;
+  private getRoomFreezeStateFn: (roomCode: string) => ClassroomFreezeState | null;
 
   constructor(options?: {
     isSlapEnabled?: (roomCode: string) => boolean;
     getRoomRoundState?: (roomCode: string) => ClassroomRoundState | null;
+    getRoomFreezeState?: (roomCode: string) => ClassroomFreezeState | null;
   }) {
     this.isSlapEnabledFn = options?.isSlapEnabled ?? (() => true);
     this.getRoomRoundStateFn = options?.getRoomRoundState ?? (() => null);
+    this.getRoomFreezeStateFn = options?.getRoomFreezeState ?? (() => null);
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MP_MAX_WS_BYTES * 2 });
 
     this.wss.on("connection", (ws: NodeWebSocket) => {
@@ -483,6 +498,7 @@ export class MultiplayerHub {
         roomCode: "PUBLIC",
         studentId: null,
         level: 1,
+        worldLevelId: null,
         ...DEFAULT_MP_POSE,
       },
       windowStartMs: now,
@@ -597,6 +613,10 @@ export class MultiplayerHub {
         ? sanitizeMpOptionalId(parsed.studentId, MP_STUDENT_ID_RE, null)
         : (session.state.studentId ?? null);
     const nextLevel = sanitizeMpLevel(parsed.level, session.state.level ?? 1);
+    const nextWorldLevelId = sanitizeMpWorldLevelId(
+      parsed.worldLevelId,
+      session.state.worldLevelId ?? null,
+    );
 
     session.state = {
       ...session.state,
@@ -607,6 +627,7 @@ export class MultiplayerHub {
       roomCode: nextRoomCode,
       studentId: nextStudentId,
       level: nextLevel,
+      worldLevelId: nextWorldLevelId,
       ...nextPose,
     };
 
@@ -614,6 +635,7 @@ export class MultiplayerHub {
     const onlineCount = peers.length + 1;
     const slapEnabled = this.isSlapEnabledFn(nextRoomCode);
     const round = this.getRoomRoundStateFn(nextRoomCode);
+    const freezeState = this.getRoomFreezeStateFn(nextRoomCode);
     const welcome: MultiplayerServerMessage = {
       type: "mp_welcome",
       selfId: session.state.id,
@@ -621,6 +643,7 @@ export class MultiplayerHub {
       slapEnabled,
       players: peers,
       round,
+      freezeState,
       serverNow: now,
     };
     this.deliverToSession(session, welcome);
@@ -654,13 +677,24 @@ export class MultiplayerHub {
         rawEvent.level !== undefined
           ? sanitizeMpLevel(rawEvent.level, session.state.level ?? 1)
           : (session.state.level ?? 1);
-      session.state = { ...session.state, ...nextPose, level: nextLevel, lastSeenAt: now };
+      const nextWorldLevelId = sanitizeMpWorldLevelId(
+        rawEvent.worldLevelId,
+        session.state.worldLevelId ?? null,
+      );
+      session.state = {
+        ...session.state,
+        ...nextPose,
+        level: nextLevel,
+        worldLevelId: nextWorldLevelId,
+        lastSeenAt: now,
+      };
       if (session.state.joined) {
         this.broadcastLocalExcept(session.sessionId, session.state.roomCode || "PUBLIC", {
           type: "mp_pose",
           id: session.state.id,
           ...nextPose,
           level: nextLevel,
+          worldLevelId: nextWorldLevelId,
         });
       }
       return;
@@ -686,12 +720,17 @@ export class MultiplayerHub {
         rawEvent.level !== undefined
           ? sanitizeMpLevel(rawEvent.level, session.state.level ?? 1)
           : (session.state.level ?? 1);
+      const nextWorldLevelId = sanitizeMpWorldLevelId(
+        rawEvent.worldLevelId,
+        session.state.worldLevelId ?? null,
+      );
 
       session.state = {
         ...session.state,
         name: nextName,
         appearance: nextAppearance,
         level: nextLevel,
+        worldLevelId: nextWorldLevelId,
         lastSeenAt: now,
       };
       if (session.state.joined) {
@@ -701,6 +740,7 @@ export class MultiplayerHub {
           name: nextName,
           appearance: nextAppearance,
           level: nextLevel,
+          worldLevelId: nextWorldLevelId,
         });
       }
       return;
@@ -750,11 +790,16 @@ export class MultiplayerHub {
         rawEvent.level !== undefined
           ? sanitizeMpLevel(rawEvent.level, session.state.level ?? 1)
           : (session.state.level ?? 1);
+      const aWorldLevelId = sanitizeMpWorldLevelId(
+        rawEvent.worldLevelId,
+        session.state.worldLevelId ?? null,
+      );
       session.state.x = ax;
       session.state.y = ay;
       session.state.z = az;
       session.state.yaw = ayaw;
       session.state.level = aLevel;
+      session.state.worldLevelId = aWorldLevelId;
 
       const rawDirX =
         typeof rawEvent.dirX === "number" && Number.isFinite(rawEvent.dirX)
@@ -768,7 +813,7 @@ export class MultiplayerHub {
       const fx = rawDirX / dLen;
       const fz = rawDirZ / dLen;
 
-      // Pick nearest opponent in same room and level within reach (3.8m)
+      // Pick nearest opponent in same room and worldLevelId (fallback to grammar level) within reach
       let bestTarget: ClientSession | null = null;
       let bestScore = Infinity;
       for (const peer of this.sessions.values()) {
@@ -777,7 +822,12 @@ export class MultiplayerHub {
         if ((peer.state.roomCode || "PUBLIC") !== roomCode) continue;
         if (peer.state.room === "lobby") continue;
         if (now - peer.state.lastSeenAt > MP_STALE_TIMEOUT_MS) continue;
-        if ((peer.state.level ?? 1) !== aLevel) continue;
+        const pWorldLevelId = peer.state.worldLevelId ?? null;
+        if (aWorldLevelId || pWorldLevelId) {
+          if (aWorldLevelId !== pWorldLevelId) continue;
+        } else if ((peer.state.level ?? 1) !== aLevel) {
+          continue;
+        }
         if (Math.abs(peer.state.y - ay) > 2.8) continue;
 
         const dx = peer.state.x - ax;
@@ -827,11 +877,11 @@ export class MultiplayerHub {
       if (!session.state.joined) return;
       if (
         typeof rawEvent.powerKind !== "string" ||
-        !MP_VALID_POWERS.has(rawEvent.powerKind as ExtendedPowerKind)
+        !MP_VALID_POWERS.has(rawEvent.powerKind as SpectatorPowerKind)
       ) {
         return;
       }
-      const powerKind = rawEvent.powerKind as ExtendedPowerKind;
+      const powerKind = rawEvent.powerKind as SpectatorPowerKind;
       const targetId =
         typeof rawEvent.targetId === "string"
           ? stripMpControlChars(rawEvent.targetId).trim().slice(0, 32)
@@ -842,15 +892,21 @@ export class MultiplayerHub {
 
       const roomCode = session.state.roomCode || "PUBLIC";
       const roundState = this.getRoomRoundStateFn(roomCode);
-      if (roundState && roundState.phase === "running" && session.state.studentId) {
-        const hasFinished = roundState.finishers.some(
-          (f) => f.studentId === session.state.studentId,
-        );
+      if (roundState && roundState.phase === "running") {
         const isSpectatorRoom =
           session.state.room === "lobby" ||
           session.state.room === "spectate" ||
           session.state.room === "results";
-        if (!hasFinished && !isSpectatorRoom) {
+        if (session.state.studentId) {
+          const hasFinished = roundState.finishers.some(
+            (f) => f.studentId === session.state.studentId,
+          );
+          // Prevent active student runners from spoofing room:"spectate" mid-round
+          if (!hasFinished) {
+            return;
+          }
+        } else if (!isSpectatorRoom) {
+          // Teacher host / non-student spectators must be in a spectator room during active rounds
           return;
         }
       }
@@ -887,7 +943,8 @@ export class MultiplayerHub {
         senderName: session.state.name || "Runner",
         targetId: targetSession.state.id,
         targetName: targetSession.state.name || "Runner",
-        powerKind: powerKind as SpectatorPowerKind,
+        powerKind,
+        remainingEnergy: session.powerEnergy,
       });
     }
   }

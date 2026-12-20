@@ -343,6 +343,7 @@ export interface MultiplayerPose {
   seat: number;
   room: string | null;
   level?: number;
+  worldLevelId?: string | null;
 }
 
 export interface MultiplayerPlayerState extends MultiplayerPose {
@@ -352,6 +353,7 @@ export interface MultiplayerPlayerState extends MultiplayerPose {
   roomCode?: string;
   studentId?: string | null;
   level?: number;
+  worldLevelId?: string | null;
 }
 
 export interface MultiplayerSocketAttachment extends MultiplayerPlayerState {
@@ -362,7 +364,76 @@ export interface MultiplayerSocketAttachment extends MultiplayerPlayerState {
 
 export type ClassroomRoundPhase = "lobby" | "countdown" | "running" | "ended";
 
-export type SpectatorPowerKind = "boost" | "shield" | "frost" | "boing";
+export type SpectatorPowerKind = "boost" | "shield" | "tailwind" | "hint_ping" | "frost" | "boing";
+
+export interface ClassroomFreezeState {
+  active: boolean;
+  promptDe: string;
+  promptEn?: string;
+  taskId?: string | null;
+  stationId?: string | null;
+  note?: string;
+  choices?: string[];
+  frozenAt: number | null;
+}
+
+export type BaumeisterBiome =
+  | "beach"
+  | "jungle"
+  | "ice_cave"
+  | "lava_volcano"
+  | "ruins"
+  | "meadow";
+
+export type BaumeisterItemKind = "choice_wall" | "cloze" | "sentence_bridge";
+
+export interface BaumeisterItem {
+  id: string;
+  kind: BaumeisterItemKind;
+  promptDe: string;
+  promptEn?: string;
+  choices?: string[];
+  answer?: string;
+  correctOrder?: string[];
+  distractors?: string[];
+  hintDe?: string;
+  explanationDe?: string;
+}
+
+export interface BaumeisterItemStats {
+  itemId: string;
+  attempts: number;
+  misses: number;
+  missRatePct: number;
+}
+
+export interface BaumeisterChallenge {
+  code: string;
+  title: string;
+  authorName: string;
+  biome: BaumeisterBiome;
+  level: number;
+  roomCode?: string | null;
+  items: BaumeisterItem[];
+  createdAt: number;
+  updatedAt: number;
+  totalPlays: number;
+  stats: Record<string, { attempts: number; misses: number }>;
+}
+
+export interface PublicBaumeisterChallenge {
+  code: string;
+  title: string;
+  authorName: string;
+  biome: BaumeisterBiome;
+  level: number;
+  roomCode: string | null;
+  items: BaumeisterItem[];
+  createdAt: number;
+  updatedAt: number;
+  totalPlays: number;
+  itemStats: BaumeisterItemStats[];
+}
 
 export interface ClassroomRoundFinisher {
   studentId: string;
@@ -417,6 +488,7 @@ export type MultiplayerClientMessage =
       roomCode?: string;
       studentId?: string | null;
       level?: number;
+      worldLevelId?: string | null;
     } & Partial<MultiplayerPose>)
   | ({
       t: "pose";
@@ -426,6 +498,7 @@ export type MultiplayerClientMessage =
       name?: string;
       appearance?: Partial<MultiplayerAppearance>;
       level?: number;
+      worldLevelId?: string | null;
     }
   | {
       t: "emote";
@@ -440,6 +513,7 @@ export type MultiplayerClientMessage =
       dirX?: number;
       dirZ?: number;
       level?: number;
+      worldLevelId?: string | null;
     }
   | {
       t: "power_cast";
@@ -455,6 +529,7 @@ export type MultiplayerServerMessage =
       slapEnabled: boolean;
       players: MultiplayerPlayerState[];
       round?: ClassroomRoundState | null;
+      freezeState?: ClassroomFreezeState | null;
       serverNow?: number;
     }
   | {
@@ -472,6 +547,7 @@ export type MultiplayerServerMessage =
       name: string;
       appearance: MultiplayerAppearance;
       level?: number;
+      worldLevelId?: string | null;
     }
   | {
       type: "mp_emote";
@@ -504,12 +580,19 @@ export type MultiplayerServerMessage =
       serverNow: number;
     }
   | {
+      type: "mp_freeze_state";
+      roomCode: string;
+      freezeState: ClassroomFreezeState;
+      serverNow: number;
+    }
+  | {
       type: "mp_power_effect";
       senderId: string;
       senderName: string;
       targetId: string;
       targetName: string;
       powerKind: SpectatorPowerKind;
+      remainingEnergy?: number;
     }
   | {
       type: "mp_leave";
