@@ -37,9 +37,13 @@ const MP_MIN_POWER_CAST_INTERVAL_MS = 2_000;
 const MP_HAZARD_TARGET_COOLDOWN_MS = 6_000;
 const MP_MAX_POWER_ENERGY = 100;
 const MP_POWER_BONUS_CREDIT = 25;
-const MP_POWER_COSTS: Record<SpectatorPowerKind, number> = {
-  boost: 30,
-  shield: 40,
+type ExtendedPowerKind = SpectatorPowerKind | "tailwind" | "hint_ping";
+
+const MP_POWER_COSTS: Record<ExtendedPowerKind, number> = {
+  boost: 25,
+  shield: 25,
+  tailwind: 20,
+  hint_ping: 20,
   frost: 35,
   boing: 45,
 };
@@ -55,7 +59,14 @@ const MP_VALID_ANIMS = new Set<MultiplayerAnim>([
   "tumble",
 ]);
 const MP_VALID_EMOTES = new Set<MultiplayerEmoteKind>(["wave", "jump", "cheer"]);
-const MP_VALID_POWERS = new Set<SpectatorPowerKind>(["boost", "shield", "frost", "boing"]);
+const MP_VALID_POWERS = new Set<ExtendedPowerKind>([
+  "boost",
+  "shield",
+  "tailwind",
+  "hint_ping",
+  "frost",
+  "boing",
+]);
 const MP_RIDE_ID_RE = /^[a-zA-Z0-9_#-]+$/;
 const MP_ROOM_ID_RE = /^[a-zA-Z0-9_-]+$/;
 const MP_ROOM_CODE_RE = /^[A-Z0-9_-]{2,16}$/;
@@ -816,11 +827,11 @@ export class MultiplayerHub {
       if (!session.state.joined) return;
       if (
         typeof rawEvent.powerKind !== "string" ||
-        !MP_VALID_POWERS.has(rawEvent.powerKind as SpectatorPowerKind)
+        !MP_VALID_POWERS.has(rawEvent.powerKind as ExtendedPowerKind)
       ) {
         return;
       }
-      const powerKind = rawEvent.powerKind as SpectatorPowerKind;
+      const powerKind = rawEvent.powerKind as ExtendedPowerKind;
       const targetId =
         typeof rawEvent.targetId === "string"
           ? stripMpControlChars(rawEvent.targetId).trim().slice(0, 32)
@@ -876,7 +887,7 @@ export class MultiplayerHub {
         senderName: session.state.name || "Runner",
         targetId: targetSession.state.id,
         targetName: targetSession.state.name || "Runner",
-        powerKind,
+        powerKind: powerKind as SpectatorPowerKind,
       });
     }
   }

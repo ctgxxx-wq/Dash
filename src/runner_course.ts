@@ -174,6 +174,7 @@ export interface CourseEnemy {
   isBoss?: boolean;
   bossNameKey?: string;
   bossScale?: number;
+  maxHp?: number;
 }
 
 export interface CourseCollectible {
@@ -2054,6 +2055,7 @@ class CourseBuilder {
       isBoss?: boolean;
       bossNameKey?: string;
       bossScale?: number;
+      maxHp?: number;
     },
   ): void {
     const defaults = {
@@ -2084,6 +2086,7 @@ class CourseBuilder {
       isBoss: opts?.isBoss,
       bossNameKey: opts?.bossNameKey,
       bossScale: opts?.bossScale,
+      maxHp: opts?.isBoss ? Math.max(1, opts.maxHp ?? 3) : opts?.maxHp,
     });
   }
 
@@ -3274,6 +3277,7 @@ export function buildRunnerCourse(level: number, worldOptions?: WorldCourseOptio
       isBoss: true,
       bossNameKey: bossCfg.nameKey,
       bossScale: bossCfg.scale ?? 1.72,
+      maxHp: 3,
     });
     b.addStarRowOnSegment(arena.x, arena.y, arena.z, b.yaw, -8.0, 8.0, 5, 0);
   }

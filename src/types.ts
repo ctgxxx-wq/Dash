@@ -385,6 +385,30 @@ export interface ClassroomRoundState {
   finishers: ClassroomRoundFinisher[];
 }
 
+export interface ClassroomTaskAnalyticsEntry {
+  taskId: string;
+  stationId: string;
+  attempts: number;
+  correctCount: number;
+  wrongCounts: Record<string, number>;
+}
+
+export interface ClassroomTaskAnalyticsReportItem {
+  taskId: string;
+  stationId: string;
+  attempts: number;
+  correctCount: number;
+  accuracyPct: number;
+  topWrongDistractor: string | null;
+  topWrongCount: number;
+}
+
+export interface ClassroomRoomAnalytics {
+  code: string;
+  generatedAt: number;
+  tasks: ClassroomTaskAnalyticsReportItem[];
+}
+
 export type MultiplayerClientMessage =
   | ({
       t: "hello";

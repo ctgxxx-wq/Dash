@@ -3,10 +3,12 @@ import http from "node:http";
 import path from "node:path";
 import stream from "node:stream";
 import url from "node:url";
+import { GoogleGenAI, Type } from "@google/genai";
 import { createServer as createViteServer } from "vite";
 import { ClassroomHub } from "./src/classroom_hub";
 import { checkIslandContentPolicy } from "./src/content_policy";
 import { type AppEnv, resolveRuntimeEnv } from "./src/env_types";
+import { extractJsonObject } from "./src/gemini_models";
 import {
   evaluateStationSubmission,
   evaluateTaskAnswer,
@@ -21,6 +23,7 @@ import {
   extractBearerToken,
   isRequestHttps,
   readBoundedJsonBody,
+  redactSecrets,
   resolveVisitorIdentity,
   safeLogError,
   sanitizePlainText,
@@ -87,6 +90,24 @@ function allowTrafficIncidentReport(ipHash: string): boolean {
     return true;
   }
   if (cur.count >= 24) return false;
+  cur.count++;
+  return true;
+}
+
+const packGenBuckets = new Map<string, { windowStart: number; count: number }>();
+function allowPackGeneration(ipHash: string): boolean {
+  const now = Date.now();
+  if (packGenBuckets.size > 1024) {
+    for (const [k, b] of packGenBuckets.entries()) {
+      if (now - b.windowStart > 60_000) packGenBuckets.delete(k);
+    }
+  }
+  const cur = packGenBuckets.get(ipHash);
+  if (!cur || now - cur.windowStart > 60_000) {
+    packGenBuckets.set(ipHash, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (cur.count >= 12) return false;
   cur.count++;
   return true;
 }
@@ -569,6 +590,172 @@ export async function startServer(customPort?: number) {
         return jsonResponse(request, { ok: true, evaluation: evalRes.evaluation }, 200);
       }
 
+      if (url.pathname === "/api/curriculum/generate-pack") {
+        if (request.method !== "POST") {
+          return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+        }
+        const csrfErr = verifyMutationSecurity(request);
+        if (csrfErr) {
+          return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+        }
+        const parsedBody = await readBoundedJsonBody(request, 8_192);
+        if (!parsedBody.ok) {
+          return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+        }
+        const raw = parsedBody.data;
+        const topic = sanitizePlainText(raw.topic, 120, true);
+        if (!topic) {
+          return jsonResponse(request, { ok: false, error: "topic is required." }, 400);
+        }
+        const rawLevel = raw.level === undefined ? 1 : Number(raw.level);
+        if (!Number.isFinite(rawLevel) || rawLevel < 1 || rawLevel > 7) {
+          return jsonResponse(request, { ok: false, error: "level must be between 1 and 7." }, 400);
+        }
+        const level = Math.trunc(rawLevel);
+        const rawCount = raw.count === undefined ? 4 : Number(raw.count);
+        if (!Number.isFinite(rawCount) || rawCount < 1 || rawCount > 10) {
+          return jsonResponse(request, { ok: false, error: "count must be between 1 and 10." }, 400);
+        }
+        const count = Math.trunc(rawCount);
+
+        const apiKey = process.env.GEMINI_API_KEY || env.GEMINI_API_KEY || "";
+        if (!apiKey) {
+          return jsonResponse(
+            request,
+            {
+              ok: false,
+              error: "GEMINI_API_KEY not configured",
+              fallbackAvailable: true,
+            },
+            503,
+          );
+        }
+
+        const id = await resolveVisitorIdentity(request, env, remoteAddress);
+        if (!allowPackGeneration(id.ipHash)) {
+          return jsonResponse(
+            request,
+            { ok: false, error: "Too many pack generation requests — pause a moment." },
+            429,
+          );
+        }
+
+        try {
+          const ai = new GoogleGenAI({ apiKey });
+          const model = env.MINIGAME_MODEL?.split(",")[0]?.trim() || "gemini-3.8-flash";
+          const response = await ai.models.generateContent({
+            model,
+            contents: `Create a JSON pack of ${count} German grammar multiple-choice tasks for CEFR/school level ${level}/7 on the topic "${topic}". Each task must have a clear German prompt with a blank (___), an English gloss, 3 to 4 distinct choices, the exact correct answer matching one choice, a short German explanation (explanationDe), and a skillTag (one of: artikel, akkusativ, dativ, genitiv, perfekt, nebensatz, satzbau, praeposition).`,
+            config: {
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  topic: { type: Type.STRING },
+                  level: { type: Type.INTEGER },
+                  tasks: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        promptDe: { type: Type.STRING },
+                        promptEn: { type: Type.STRING },
+                        choices: {
+                          type: Type.ARRAY,
+                          items: { type: Type.STRING },
+                        },
+                        answer: { type: Type.STRING },
+                        explanationDe: { type: Type.STRING },
+                        skillTag: { type: Type.STRING },
+                      },
+                      required: ["promptDe", "choices", "answer", "explanationDe"],
+                    },
+                  },
+                },
+                required: ["title", "tasks"],
+              },
+            },
+          });
+
+          const rawText = (response.text ?? "").trim();
+          const parsedPack = extractJsonObject(rawText) as {
+            title?: unknown;
+            topic?: unknown;
+            level?: unknown;
+            tasks?: unknown;
+          } | null;
+
+          if (!parsedPack || !Array.isArray(parsedPack.tasks) || parsedPack.tasks.length === 0) {
+            return jsonResponse(
+              request,
+              {
+                ok: false,
+                error: "Model returned an empty or invalid topic pack.",
+                fallbackAvailable: true,
+              },
+              502,
+            );
+          }
+
+          const tasks = parsedPack.tasks
+            .slice(0, count)
+            .map((item, idx) => {
+              const obj = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+              const choices = Array.isArray(obj.choices)
+                ? obj.choices.map((c) => sanitizePlainText(c, 80, true)).filter(Boolean).slice(0, 4)
+                : [];
+              return {
+                id: `gen-${level}-${idx + 1}`,
+                promptDe: sanitizePlainText(obj.promptDe, 240, true),
+                promptEn: sanitizePlainText(obj.promptEn, 240, true),
+                choices,
+                answer: sanitizePlainText(obj.answer, 80, true),
+                explanationDe: sanitizePlainText(obj.explanationDe, 280, true),
+                skillTag: sanitizePlainText(obj.skillTag, 32, true) || "satzbau",
+              };
+            })
+            .filter((t) => t.promptDe && t.choices.length >= 2 && t.answer);
+
+          if (tasks.length === 0) {
+            return jsonResponse(
+              request,
+              {
+                ok: false,
+                error: "Generated tasks failed validation.",
+                fallbackAvailable: true,
+              },
+              502,
+            );
+          }
+
+          return jsonResponse(
+            request,
+            {
+              ok: true,
+              pack: {
+                title: sanitizePlainText(parsedPack.title, 100, true) || `${topic} (Level ${level})`,
+                topic,
+                level,
+                tasks,
+              },
+            },
+            200,
+          );
+        } catch (err) {
+          safeLogError("curriculum_generate_pack", redactSecrets(err, [apiKey]), [apiKey]);
+          return jsonResponse(
+            request,
+            {
+              ok: false,
+              error: "Failed to generate topic pack.",
+              fallbackAvailable: true,
+            },
+            502,
+          );
+        }
+      }
+
       if (url.pathname === "/api/classroom/session") {
         if (request.method !== "GET") {
           return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
@@ -712,6 +899,152 @@ export async function startServer(customPort?: number) {
           200,
           undefined,
           [cookieHeader],
+        );
+      }
+
+      if (url.pathname === "/api/classroom/analytics") {
+        if (request.method !== "GET") {
+          return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+        }
+        const cookieSess = verifyClassroomSessionCookie(request, env);
+        const rawCode = url.searchParams.get("code") || cookieSess?.code || "";
+        const cleanCode = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (!cleanCode) {
+          return jsonResponse(request, { ok: false, error: "Room code is required." }, 400);
+        }
+        const cookieHostTok =
+          cookieSess && cookieSess.code === cleanCode ? cookieSess.hostToken : undefined;
+        const hostToken =
+          extractBearerToken(request) ||
+          url.searchParams.get("hostToken") ||
+          request.headers.get("x-host-token") ||
+          cookieHostTok ||
+          "";
+        if (!classroomHub.getRoomSummary(cleanCode)) {
+          return jsonResponse(request, { ok: false, error: "Classroom session not found." }, 404);
+        }
+        if (!hostToken || !classroomHub.verifyHostToken(cleanCode, hostToken)) {
+          return jsonResponse(request, { ok: false, error: "Host authorization required." }, 403);
+        }
+        const analyticsFn = (
+          classroomHub as unknown as {
+            getRoomAnalytics?: (code: string, token: string) => unknown;
+          }
+        ).getRoomAnalytics;
+        if (typeof analyticsFn !== "function") {
+          return jsonResponse(
+            request,
+            { ok: false, error: "Room analytics not available.", tasks: [] },
+            404,
+          );
+        }
+        const analyticsRes = analyticsFn.call(classroomHub, cleanCode, hostToken);
+        if (analyticsRes === null || analyticsRes === undefined) {
+          return jsonResponse(request, { ok: false, error: "Classroom session not found." }, 404);
+        }
+        if (typeof analyticsRes === "object" && "ok" in (analyticsRes as Record<string, unknown>)) {
+          const resObj = analyticsRes as Record<string, unknown>;
+          if (resObj.ok === false) {
+            const status = typeof resObj.status === "number" ? resObj.status : 403;
+            return jsonResponse(
+              request,
+              { ok: false, error: typeof resObj.error === "string" ? resObj.error : "Forbidden." },
+              status,
+            );
+          }
+          return jsonResponse(request, resObj, 200);
+        }
+        return jsonResponse(request, { ok: true, analytics: analyticsRes }, 200);
+      }
+
+      if (url.pathname === "/api/classroom/cooperative") {
+        if (request.method !== "POST") {
+          return jsonResponse(request, { ok: false, error: "Method not allowed." }, 405);
+        }
+        const csrfErr = verifyMutationSecurity(request);
+        if (csrfErr) {
+          return jsonResponse(request, { ok: false, error: csrfErr }, 403);
+        }
+        const parsedBody = await readBoundedJsonBody(request, 8_192);
+        if (!parsedBody.ok) {
+          return jsonResponse(request, { ok: false, error: parsedBody.error }, parsedBody.status);
+        }
+        const body = parsedBody.data;
+        const cookieSess = verifyClassroomSessionCookie(request, env);
+        const rawCode =
+          typeof body.code === "string" && body.code.trim()
+            ? body.code
+            : url.searchParams.get("code") || cookieSess?.code || "";
+        const cleanCode = rawCode.toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (!cleanCode) {
+          return jsonResponse(request, { ok: false, error: "Room code is required." }, 400);
+        }
+        const cookieHostTok =
+          cookieSess && cookieSess.code === cleanCode ? cookieSess.hostToken : undefined;
+        const hostToken =
+          extractBearerToken(request) ||
+          (typeof body.hostToken === "string" ? body.hostToken : "") ||
+          request.headers.get("x-host-token") ||
+          cookieHostTok ||
+          "";
+        if (!classroomHub.getRoomSummary(cleanCode)) {
+          return jsonResponse(request, { ok: false, error: "Classroom session not found." }, 404);
+        }
+        if (!hostToken || !classroomHub.verifyHostToken(cleanCode, hostToken)) {
+          return jsonResponse(request, { ok: false, error: "Host authorization required." }, 403);
+        }
+        const enabled =
+          typeof body.enabled === "boolean"
+            ? body.enabled
+            : typeof body.cooperativeMode === "boolean"
+              ? body.cooperativeMode
+              : null;
+        if (enabled === null) {
+          return jsonResponse(
+            request,
+            { ok: false, error: "Boolean enabled or cooperativeMode is required." },
+            400,
+          );
+        }
+        const setCoopFn = (
+          classroomHub as unknown as {
+            setCooperativeMode?: (code: string, token: string, enabled: boolean) => unknown;
+          }
+        ).setCooperativeMode;
+        let coopRes: unknown = undefined;
+        if (typeof setCoopFn === "function") {
+          coopRes = setCoopFn.call(classroomHub, cleanCode, hostToken, enabled);
+          if (
+            coopRes &&
+            typeof coopRes === "object" &&
+            (coopRes as Record<string, unknown>).ok === false
+          ) {
+            const errObj = coopRes as Record<string, unknown>;
+            const status = typeof errObj.status === "number" ? errObj.status : 400;
+            return jsonResponse(
+              request,
+              { ok: false, error: typeof errObj.error === "string" ? errObj.error : "Update failed." },
+              status,
+            );
+          }
+        }
+        mpHub.broadcastToRoom(cleanCode, {
+          type: "mp_room_settings",
+          roomCode: cleanCode,
+          slapEnabled: classroomHub.isSlapEnabled(cleanCode),
+          cooperativeMode: enabled,
+        });
+        if (coopRes && typeof coopRes === "object" && (coopRes as Record<string, unknown>).ok === true) {
+          return jsonResponse(request, coopRes, 200);
+        }
+        return jsonResponse(
+          request,
+          {
+            ok: true,
+            cooperativeMode: enabled,
+            room: classroomHub.getRoomSummary(cleanCode),
+          },
+          200,
         );
       }
 

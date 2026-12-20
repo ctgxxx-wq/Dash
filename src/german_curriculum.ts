@@ -1211,3 +1211,432 @@ export function evaluateStationSubmission(
   };
 }
 
+export type GrammarSkillTag =
+  | "artikel"
+  | "praesens"
+  | "akkusativ"
+  | "dativ"
+  | "genitiv"
+  | "perfekt"
+  | "nebensatz"
+  | "satzbau"
+  | "praeposition";
+
+const TASK_SKILL_TAG_OVERRIDES: Record<string, GrammarSkillTag> = {
+  "l1-t10": "satzbau",
+  "l2-t10": "satzbau",
+  "l3-t4": "satzbau",
+  "l3-t10": "satzbau",
+  "l4-t1": "praeposition",
+  "l4-t4": "praeposition",
+  "l4-t5": "praeposition",
+  "l4-t7": "praeposition",
+  "l4-t9": "praeposition",
+  "l4-t10": "satzbau",
+  "l5-t10": "satzbau",
+  "l6-t9": "nebensatz",
+  "l6-t10": "nebensatz",
+  "l7-t1": "genitiv",
+  "l7-t2": "praeposition",
+  "l7-t3": "praeposition",
+  "l7-t4": "perfekt",
+  "l7-t5": "dativ",
+  "l7-t6": "perfekt",
+  "l7-t7": "nebensatz",
+  "l7-t8": "nebensatz",
+  "l7-t9": "nebensatz",
+  "l7-t10": "perfekt",
+};
+
+const LEVEL_DEFAULT_SKILL_TAG: Record<number, GrammarSkillTag> = {
+  1: "artikel",
+  2: "praesens",
+  3: "akkusativ",
+  4: "dativ",
+  5: "perfekt",
+  6: "nebensatz",
+  7: "satzbau",
+};
+
+export function getTaskSkillTag(
+  task: Pick<GrammarTask, "id" | "kind"> & { promptDe?: string; promptHint?: string; explanation?: string },
+): GrammarSkillTag {
+  const override = TASK_SKILL_TAG_OVERRIDES[task.id];
+  if (override) return override;
+
+  const match = /^l([1-7])-/.exec(task.id);
+  if (match) {
+    const level = Number(match[1]);
+    if (task.kind === "word_order" && level <= 5) return "satzbau";
+    return LEVEL_DEFAULT_SKILL_TAG[level] || "artikel";
+  }
+
+  return task.kind === "word_order" ? "satzbau" : "artikel";
+}
+
+export interface ScopedBlitzItem {
+  id: string;
+  stationId: string;
+  level: number;
+  skillTag: GrammarSkillTag;
+  promptDe: string;
+  promptHint: string;
+  promptHintDe: string;
+  options: string[];
+  correctAnswer: string;
+  explanation: string;
+  explanationDe: string;
+}
+
+export function getScopedBlitzPool(level: number): ScopedBlitzItem[] {
+  const clamped = Math.max(1, Math.min(7, Math.trunc(Number.isFinite(level) ? level : 1)));
+  const minLevel = Math.max(1, clamped - 1);
+  const maxLevel = Math.min(7, clamped);
+  const pool: ScopedBlitzItem[] = [];
+
+  for (const station of GERMAN_GRAMMAR_STATIONS) {
+    if (station.level < minLevel || station.level > maxLevel) continue;
+    for (const task of station.tasks) {
+      if (task.kind !== "choice") continue;
+      const meta = TASK_DE_META[task.id];
+      pool.push({
+        id: task.id,
+        stationId: station.id,
+        level: station.level,
+        skillTag: getTaskSkillTag(task),
+        promptDe: task.promptDe,
+        promptHint: task.promptHint,
+        promptHintDe: meta?.hintDe || task.promptHint,
+        options: [...task.options],
+        correctAnswer: task.correctAnswer,
+        explanation: task.explanation,
+        explanationDe: meta?.explanationDe || task.explanation,
+      });
+    }
+  }
+
+  return pool;
+}
+
+export interface ErrorSpottingBonusTask {
+  id: string;
+  kind: "error_spotting";
+  level: number;
+  skillTag: GrammarSkillTag;
+  promptDe: string;
+  tokens: string[];
+  errorIndex: number;
+  correction: string;
+  explanationDe: string;
+}
+
+export interface MorphClozeBonusTask {
+  id: string;
+  kind: "morph_cloze";
+  level: number;
+  skillTag: GrammarSkillTag;
+  promptDe: string;
+  promptHintDe: string;
+  target: string;
+  acceptedAnswers?: string[];
+  quickChars: string[];
+  explanationDe: string;
+}
+
+export interface SentenceTransformBonusTask {
+  id: string;
+  kind: "sentence_transform";
+  level: number;
+  skillTag: GrammarSkillTag;
+  promptDe: string;
+  sourceSentence: string;
+  targetHintDe: string;
+  connectorOrTense: string;
+  acceptedTransformations: string[];
+  explanationDe: string;
+}
+
+export type BonusGrammarTask =
+  | ErrorSpottingBonusTask
+  | MorphClozeBonusTask
+  | SentenceTransformBonusTask;
+
+export const BONUS_GRAMMAR_TASKS: BonusGrammarTask[] = [
+  // Level 1 — Artikel
+  {
+    id: "b1-err-1",
+    kind: "error_spotting",
+    level: 1,
+    skillTag: "artikel",
+    promptDe: "Finde den Fehler im Artikel:",
+    tokens: ["Die", "Mädchen", "liest", "ein", "spannendes", "Buch."],
+    errorIndex: 0,
+    correction: "Das",
+    explanationDe: "Nomen auf -chen sind immer neutral: ‚Das Mädchen‘.",
+  },
+  {
+    id: "b1-cloze-1",
+    kind: "morph_cloze",
+    level: 1,
+    skillTag: "artikel",
+    promptDe: "___ Bäume im Park sind im Frühling grün.",
+    promptHintDe: "Bestimmter Artikel im Nominativ Plural.",
+    target: "Die",
+    acceptedAnswers: ["die"],
+    quickChars: ["ä", "ö", "ü", "ß"],
+    explanationDe: "Im Nominativ Plural haben alle Nomen den Artikel ‚die‘ → Die Bäume.",
+  },
+  {
+    id: "b1-trans-1",
+    kind: "sentence_transform",
+    level: 1,
+    skillTag: "satzbau",
+    promptDe: "Setze den Satz in den Plural:",
+    sourceSentence: "Der Baum ist groß.",
+    targetHintDe: "Beginne mit ‚Die Bäume‘.",
+    connectorOrTense: "Plural",
+    acceptedTransformations: ["Die Bäume sind groß.", "Die Bäume sind groß"],
+    explanationDe: "Plural von ‚der Baum‘ ist ‚die Bäume‘, das Verb wird zu ‚sind‘.",
+  },
+
+  // Level 2 — Präsens
+  {
+    id: "b2-err-1",
+    kind: "error_spotting",
+    level: 2,
+    skillTag: "praesens",
+    promptDe: "Finde den Fehler bei der Verbform:",
+    tokens: ["Maya", "fahrt", "mit", "dem", "Fahrrad", "zur", "Schule."],
+    errorIndex: 1,
+    correction: "fährt",
+    explanationDe: "‚fahren‘ hat in der 3. Person Singular einen Umlaut (a → ä): ‚Maya fährt‘.",
+  },
+  {
+    id: "b2-cloze-1",
+    kind: "morph_cloze",
+    level: 2,
+    skillTag: "praesens",
+    promptDe: "Du ___ heute Morgen dein Zimmer auf.",
+    promptHintDe: "Infinitiv: aufräumen (2. Person Singular, mit Umlaut!).",
+    target: "räumst",
+    quickChars: ["ä", "ö", "ü", "ß"],
+    explanationDe: "Bei ‚du‘ erhält ‚räumen‘ die Endung -st und behält den Umlaut ä → räumst.",
+  },
+  {
+    id: "b2-trans-1",
+    kind: "sentence_transform",
+    level: 2,
+    skillTag: "satzbau",
+    promptDe: "Forme die Aussage in eine Ja/Nein-Frage um:",
+    sourceSentence: "Tom liest gern Comics.",
+    targetHintDe: "Das konjugierte Verb steht auf Position 1.",
+    connectorOrTense: "Frage",
+    acceptedTransformations: ["Liest Tom gern Comics?", "Liest Tom gern Comics"],
+    explanationDe: "In einer Ja/Nein-Frage rückt das Verb an den Satzanfang: ‚Liest Tom gern Comics?‘",
+  },
+
+  // Level 3 — Akkusativ
+  {
+    id: "b3-err-1",
+    kind: "error_spotting",
+    level: 3,
+    skillTag: "akkusativ",
+    promptDe: "Finde den Fall-Fehler im Akkusativ:",
+    tokens: ["Ich", "suche", "der", "blauen", "Stift", "im", "Regal."],
+    errorIndex: 2,
+    correction: "den",
+    explanationDe: "Nach ‚suchen‘ steht der Akkusativ maskulin: der → ‚den‘ blauen Stift.",
+  },
+  {
+    id: "b3-cloze-1",
+    kind: "morph_cloze",
+    level: 3,
+    skillTag: "akkusativ",
+    promptDe: "Anna kauft ein___ neuen Rucksack.",
+    promptHintDe: "Akkusativ-Endung für ‚der Rucksack‘ (maskulin).",
+    target: "en",
+    acceptedAnswers: ["einen"],
+    quickChars: ["ä", "ö", "ü", "ß"],
+    explanationDe: "Im Akkusativ maskulin endet der unbestimmte Artikel auf -en → einen Rucksack.",
+  },
+  {
+    id: "b3-trans-1",
+    kind: "sentence_transform",
+    level: 3,
+    skillTag: "akkusativ",
+    promptDe: "Formuliere den Satz mit ‚es gibt‘:",
+    sourceSentence: "Hier ist ein Roboter.",
+    targetHintDe: "Achtung: ‚es gibt‘ verlangt den Akkusativ!",
+    connectorOrTense: "es gibt",
+    acceptedTransformations: ["Hier gibt es einen Roboter.", "Hier gibt es einen Roboter", "Es gibt hier einen Roboter.", "Es gibt hier einen Roboter"],
+    explanationDe: "Nach ‚es gibt‘ ändert sich maskulin Nominativ (ein) zu Akkusativ (einen).",
+  },
+
+  // Level 4 — Dativ & Präpositionen
+  {
+    id: "b4-err-1",
+    kind: "error_spotting",
+    level: 4,
+    skillTag: "dativ",
+    promptDe: "Finde den Fehler nach ‚helfen‘:",
+    tokens: ["Tim", "hilft", "die", "Kindern", "im", "Garten."],
+    errorIndex: 2,
+    correction: "den",
+    explanationDe: "‚helfen‘ verlangt den Dativ. Im Dativ Plural heißt der Artikel ‚den‘ (den Kindern).",
+  },
+  {
+    id: "b4-cloze-1",
+    kind: "morph_cloze",
+    level: 4,
+    skillTag: "praeposition",
+    promptDe: "Wir fahren jeden Tag mit d___ Bus.",
+    promptHintDe: "Endung nach ‚mit‘ (Dativ maskulin: der Bus).",
+    target: "em",
+    acceptedAnswers: ["dem"],
+    quickChars: ["ä", "ö", "ü", "ß"],
+    explanationDe: "‚mit‘ verlangt immer den Dativ: der Bus → mit dem Bus.",
+  },
+  {
+    id: "b4-trans-1",
+    kind: "sentence_transform",
+    level: 4,
+    skillTag: "praeposition",
+    promptDe: "Verbinde mit ‚seit‘ im Dativ:",
+    sourceSentence: "Lea wohnt auf der Insel. (ein Jahr)",
+    targetHintDe: "Nutze ‚seit‘ + Dativ von ‚ein Jahr‘.",
+    connectorOrTense: "seit",
+    acceptedTransformations: [
+      "Lea wohnt seit einem Jahr auf der Insel.",
+      "Lea wohnt seit einem Jahr auf der Insel",
+      "Seit einem Jahr wohnt Lea auf der Insel.",
+      "Seit einem Jahr wohnt Lea auf der Insel",
+    ],
+    explanationDe: "Nach ‚seit‘ steht der Dativ: das Jahr → seit einem Jahr.",
+  },
+
+  // Level 5 — Perfekt
+  {
+    id: "b5-err-1",
+    kind: "error_spotting",
+    level: 5,
+    skillTag: "perfekt",
+    promptDe: "Finde den Fehler im Perfekt:",
+    tokens: ["Sofia", "hat", "sehr", "früh", "nach", "Hause", "gegangen."],
+    errorIndex: 1,
+    correction: "ist",
+    explanationDe: "‚gehen‘ drückt eine Bewegung aus und bildet das Perfekt mit ‚sein‘: ‚Sofia ist ... gegangen‘.",
+  },
+  {
+    id: "b5-cloze-1",
+    kind: "morph_cloze",
+    level: 5,
+    skillTag: "perfekt",
+    promptDe: "Hast du die E-Mail schon ___?",
+    promptHintDe: "Partizip II von ‚schreiben‘.",
+    target: "geschrieben",
+    quickChars: ["ä", "ö", "ü", "ß"],
+    explanationDe: "‚schreiben‘ ist unregelmäßig → Partizip II lautet ‚geschrieben‘.",
+  },
+  {
+    id: "b5-trans-1",
+    kind: "sentence_transform",
+    level: 5,
+    skillTag: "perfekt",
+    promptDe: "Setze den Satz ins Perfekt:",
+    sourceSentence: "Wir spielen am Strand.",
+    targetHintDe: "Hilfsverb ‚haben‘ + Partizip II am Ende.",
+    connectorOrTense: "Perfekt",
+    acceptedTransformations: [
+      "Wir haben am Strand gespielt.",
+      "Wir haben am Strand gespielt",
+    ],
+    explanationDe: "Satzklammer im Perfekt: ‚haben‘ auf Pos. 2, ‚gespielt.‘ ganz am Ende.",
+  },
+
+  // Level 6 — Nebensätze
+  {
+    id: "b6-err-1",
+    kind: "error_spotting",
+    level: 6,
+    skillTag: "nebensatz",
+    promptDe: "Finde das falsche Wort im Nebensatz:",
+    tokens: ["Wir", "bleiben", "hier,", "denn", "es", "stark", "regnet."],
+    errorIndex: 3,
+    correction: "weil",
+    explanationDe: "Das Verb ‚regnet‘ steht am Satzende — deshalb braucht man ‚weil‘ (nicht ‚denn‘).",
+  },
+  {
+    id: "b6-cloze-1",
+    kind: "morph_cloze",
+    level: 6,
+    skillTag: "nebensatz",
+    promptDe: "Ich lerne Deutsch, ___ ich nach Wien reisen möchte.",
+    promptHintDe: "Kausale Konjunktion mit Verb am Satzende.",
+    target: "weil",
+    quickChars: ["ä", "ö", "ü", "ß"],
+    explanationDe: "‚weil‘ nennt einen Grund und schickt das konjugierte Verb (‚möchte‘) ans Ende.",
+  },
+  {
+    id: "b6-trans-1",
+    kind: "sentence_transform",
+    level: 6,
+    skillTag: "nebensatz",
+    promptDe: "Verbinde die Sätze mit ‚weil‘:",
+    sourceSentence: "Ich bleibe zu Hause. Es regnet stark.",
+    targetHintDe: "Schicke ‚regnet‘ im Nebensatz ganz ans Ende!",
+    connectorOrTense: "weil",
+    acceptedTransformations: [
+      "Ich bleibe zu Hause, weil es stark regnet.",
+      "Ich bleibe zu Hause, weil es stark regnet",
+    ],
+    explanationDe: "Nach ‚weil‘ wandert das konjugierte Verb ‚regnet‘ an das Ende des Nebensatzes.",
+  },
+
+  // Level 7 — Genitiv, Wechselpräpositionen & komplexe Nebensätze
+  {
+    id: "b7-err-1",
+    kind: "error_spotting",
+    level: 7,
+    skillTag: "genitiv",
+    promptDe: "Finde den Fehler nach ‚trotz‘:",
+    tokens: ["Trotz", "den", "starken", "Windes", "rennt", "Mira", "weiter."],
+    errorIndex: 1,
+    correction: "des",
+    explanationDe: "‚trotz‘ steht im Standarddeutschen mit Genitiv maskulin: ‚Trotz des starken Windes‘.",
+  },
+  {
+    id: "b7-cloze-1",
+    kind: "morph_cloze",
+    level: 7,
+    skillTag: "perfekt",
+    promptDe: "Er hat das Rätsel in drei Sekunden ___.",
+    promptHintDe: "Partizip II von ‚entschärfen‘ (kein ge-!).",
+    target: "entschärft",
+    quickChars: ["ä", "ö", "ü", "ß"],
+    explanationDe: "Untrennbare Vorsilben wie ‚ent-‘ erhalten kein ‚ge-‘ → entschärft.",
+  },
+  {
+    id: "b7-trans-1",
+    kind: "sentence_transform",
+    level: 7,
+    skillTag: "nebensatz",
+    promptDe: "Forme den Satz mit ‚ob‘ um:",
+    sourceSentence: "Schaffen wir das Finale? Ich frage mich das.",
+    targetHintDe: "Starte mit ‚Ich frage mich, ob ...‘",
+    connectorOrTense: "ob",
+    acceptedTransformations: [
+      "Ich frage mich, ob wir das Finale schaffen.",
+      "Ich frage mich, ob wir das Finale schaffen",
+    ],
+    explanationDe: "Indirekte Ja/Nein-Fragen werden mit ‚ob‘ eingeleitet; das Verb steht am Ende.",
+  },
+];
+
+export function getBonusTaskPool(level: number): BonusGrammarTask[] {
+  const clamped = Math.max(1, Math.min(7, Math.trunc(Number.isFinite(level) ? level : 1)));
+  const minLevel = Math.max(1, clamped - 1);
+  const maxLevel = Math.min(7, clamped);
+  return BONUS_GRAMMAR_TASKS.filter((task) => task.level >= minLevel && task.level <= maxLevel);
+}
+
+

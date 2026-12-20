@@ -835,6 +835,16 @@ export function createRunnerEngine(canvas, callbacks = {}) {
   particleInst.frustumCulled = false;
   scene.add(particleInst);
 
+  // Shared lightweight geometry/material for floating 3-phase boss HP crystal pips
+  const bossPipGeo = new THREE.OctahedronGeometry(0.24, 0);
+  const bossPipMat = new THREE.MeshStandardMaterial({
+    color: "#fbbf24",
+    emissive: "#f59e0b",
+    emissiveIntensity: 0.9,
+    roughness: 0.25,
+    metalness: 0.4,
+  });
+
   const particles = Array.from({ length: MAX_PARTICLES }, () => ({
     active: false,
     x: 0,
@@ -1697,6 +1707,27 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     bodyPivot.add(mesh);
     grp.add(bodyPivot);
 
+    const isBoss = Boolean(enemy.isBoss);
+    const bossMaxHp = isBoss ? Math.max(1, enemy.maxHp || 3) : 1;
+    let bossPipGroup = null;
+    const bossPipMeshes = [];
+    const unitScale = (enemy.kind === "roller_golem" ? 0.25 : 0.23) * bossScale;
+    const bossPipBaseY = Math.max((enemy.height || 2.55) + 1.1, 9.8 * unitScale + 0.55);
+    if (isBoss) {
+      bossPipGroup = new THREE.Group();
+      bossPipGroup.position.set(0, bossPipBaseY, 0);
+      const spacing = 0.72;
+      for (let i = 0; i < bossMaxHp; i++) {
+        const pip = new THREE.Mesh(bossPipGeo, bossPipMat);
+        pip.position.set((i - (bossMaxHp - 1) * 0.5) * spacing, 0, 0);
+        pip.castShadow = false;
+        pip.receiveShadow = false;
+        bossPipGroup.add(pip);
+        bossPipMeshes.push(pip);
+      }
+      grp.add(bossPipGroup);
+    }
+
     return {
       grp,
       bodyPivot,
@@ -1706,6 +1737,80 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       flyVx: 0,
       flyVy: 0,
       flyVz: 0,
+      isBoss,
+      bossHp: bossMaxHp,
+      bossMaxHp,
+      bossPhase: 1,
+      bossHurtCooldown: 0,
+      bossDefeated: false,
+      bossEngaged: false,
+      bossPipGroup,
+      bossPipMeshes,
+      bossPipBaseY,
+    };
+  }
+
+  function syncBossPipVisuals(en) {
+    if (!en || !en.isBoss || !en.bossPipGroup) return;
+    const alive = !en.bossDefeated && en.bossHp > 0;
+    en.bossPipGroup.visible = alive;
+    for (let i = 0; i < en.bossPipMeshes.length; i++) {
+      en.bossPipMeshes[i].visible = alive && i < en.bossHp;
+    }
+    if (en.bossPhase === 1) {
+      bossPipMat.color.set("#fbbf24");
+      bossPipMat.emissive.set("#f59e0b");
+    } else if (en.bossPhase === 2) {
+      bossPipMat.color.set("#fb923c");
+      bossPipMat.emissive.set("#ea580c");
+    } else {
+      bossPipMat.color.set("#fb7185");
+      bossPipMat.emissive.set("#e11d48");
+    }
+  }
+
+  function damageBoss(en, worldX, worldY, worldZ) {
+    if (!en || !en.isBoss || en.bossDefeated || en.bossHurtCooldown > 0) {
+      return { hit: false, defeated: Boolean(en?.bossDefeated), hp: en?.bossHp ?? 0, phase: en?.bossPhase ?? 1 };
+    }
+    en.bossEngaged = true;
+    en.bossHp = Math.max(0, en.bossHp - 1);
+    en.bossPhase = Math.min(3, Math.max(1, (en.bossMaxHp - en.bossHp) + 1));
+    en.bossHurtCooldown = 0.9;
+    syncBossPipVisuals(en);
+    if (en.bossHp <= 0) {
+      en.bossDefeated = true;
+      defeatedEnemyIds.add(en.enemy.id);
+      en.defeatedUntil = Infinity;
+      bonusScore += 200 + 600;
+      shakeTrauma = Math.max(shakeTrauma, 0.72);
+      spawnParticleBurst(worldX, worldY + 0.6, worldZ, 34, "#facc15", 10.5, 0.78, 1.35);
+      spawnParticleBurst(worldX, worldY + 0.9, worldZ, 24, "#ff4fd8", 9.0, 0.68, 1.2);
+    } else {
+      bonusScore += 200;
+      shakeTrauma = Math.max(shakeTrauma, 0.42);
+      spawnParticleBurst(worldX, worldY + 0.4, worldZ, 20, "#facc15", 7.8, 0.52, 1.12);
+      spawnParticleBurst(worldX, worldY + 0.5, worldZ, 12, en.bossPhase >= 3 ? "#fb7185" : "#fb923c", 6.6, 0.44, 0.95);
+    }
+    emitProgressUpdate();
+    return { hit: true, defeated: en.bossDefeated, hp: en.bossHp, phase: en.bossPhase };
+  }
+
+  function getBossState() {
+    const en = enemyNodes.find((n) => n.isBoss);
+    if (!en) return null;
+    const dist = Math.hypot(player.x - en.enemy.x, player.z - en.enemy.z);
+    if (dist <= 45) {
+      en.bossEngaged = true;
+    }
+    if (!en.bossEngaged && !en.bossDefeated) return null;
+    return {
+      active: !en.bossDefeated && (en.bossEngaged || dist <= 45),
+      nameKey: en.enemy.bossNameKey || "",
+      hp: en.bossHp,
+      maxHp: en.bossMaxHp,
+      phase: en.bossPhase,
+      defeated: en.bossDefeated,
     };
   }
 
@@ -4317,8 +4422,17 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       en.defeatedUntil = 0;
       en.flyTimer = 0;
       en.grp.visible = true;
+      en.bodyPivot.visible = true;
       en.grp.rotation.set(0, en.enemy.yaw || 0, 0);
       en.grp.scale.set(1, 1, 1);
+      if (en.isBoss) {
+        en.bossHp = en.bossMaxHp;
+        en.bossPhase = 1;
+        en.bossHurtCooldown = 0;
+        en.bossDefeated = false;
+        en.bossEngaged = false;
+        syncBossPipVisuals(en);
+      }
     }
     for (const st of starObjects) {
       st.collected = false;
@@ -4486,6 +4600,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       fps: Math.round(debugFps),
       worldId: currentCourse.worldId || null,
       worldLevelId: currentCourse.worldLevelId || null,
+      bossState: getBossState(),
     });
   }
 
@@ -4659,9 +4774,14 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       }
     }
     for (const en of enemyNodes) {
+      if (en.isBoss && en.bossHurtCooldown > 0) {
+        en.bossHurtCooldown = Math.max(0, en.bossHurtCooldown - dt);
+      }
       if (en.flyTimer > 0) {
         en.flyTimer = Math.max(0, en.flyTimer - dt);
         en.grp.visible = true;
+        en.bodyPivot.visible = true;
+        if (en.bossPipGroup) en.bossPipGroup.visible = false;
         en.grp.position.x += en.flyVx * dt;
         en.grp.position.y += en.flyVy * dt;
         en.grp.position.z += en.flyVz * dt;
@@ -4671,9 +4791,10 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         continue;
       }
       if (defeatedEnemyIds.has(en.enemy.id)) {
-        if (t >= en.defeatedUntil) {
+        if (!en.isBoss && t >= en.defeatedUntil) {
           defeatedEnemyIds.delete(en.enemy.id);
           en.grp.visible = true;
+          en.bodyPivot.visible = true;
           en.grp.rotation.set(0, en.enemy.yaw || 0, 0);
           en.grp.scale.set(1, 1, 1);
           spawnParticleBurst(en.enemy.x, en.enemy.y + 0.5, en.enemy.z, 8, "#ffffff", 3.5, 0.35, 0.8);
@@ -4686,19 +4807,30 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       en.grp.visible = true;
       en.grp.position.set(es.x, es.y, es.z);
       en.grp.rotation.set(0, es.yaw, 0);
+      const phaseMul = en.isBoss ? (1 + (en.bossPhase - 1) * 0.18) : 1;
+      if (en.isBoss && en.bossHurtCooldown > 0) {
+        en.bodyPivot.visible = Math.floor(en.bossHurtCooldown * 18) % 2 === 0;
+      } else {
+        en.bodyPivot.visible = true;
+      }
+      if (en.isBoss && en.bossPipGroup && !en.bossDefeated) {
+        en.bossPipGroup.visible = true;
+        en.bossPipGroup.position.y = en.bossPipBaseY + Math.sin(t * (2.6 * phaseMul)) * 0.16;
+        en.bossPipGroup.rotation.y = t * (1.2 + en.bossPhase * 0.55);
+      }
       if (en.enemy.kind === "roller_golem") {
         const bScale = en.enemy.isBoss ? (en.enemy.bossScale || 1.72) : 1;
         en.bodyPivot.position.y = 0.9 * bScale;
-        en.bodyPivot.rotation.x -= dt * (es.charging ? 8.8 : 5.4);
+        en.bodyPivot.rotation.x -= dt * (es.charging ? 8.8 : 5.4) * phaseMul;
         en.bodyPivot.rotation.z = 0;
       } else if (en.enemy.kind === "hopper_slime") {
         const stretch = 1 + Math.min(0.28, (es.y - en.enemy.y) * 0.14);
         en.bodyPivot.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
         en.bodyPivot.position.y = 0;
-        en.bodyPivot.rotation.z = Math.sin(t * 7 + en.enemy.phase) * 0.06;
+        en.bodyPivot.rotation.z = Math.sin(t * 7 * phaseMul + en.enemy.phase) * 0.06;
       } else {
-        en.bodyPivot.position.y = Math.abs(Math.sin(t * (es.charging ? 14 : 9) + en.enemy.phase)) * 0.14;
-        en.bodyPivot.rotation.z = Math.sin(t * 9 + en.enemy.phase) * 0.08;
+        en.bodyPivot.position.y = Math.abs(Math.sin(t * (es.charging ? 14 : 9) * phaseMul + en.enemy.phase)) * 0.14;
+        en.bodyPivot.rotation.z = Math.sin(t * 9 * phaseMul + en.enemy.phase) * 0.08;
       }
     }
     for (const sp of spinnerObjects) {
@@ -5901,22 +6033,37 @@ export function createRunnerEngine(canvas, callbacks = {}) {
     if (enemyHit) {
       const en = enemyNodes.find((n) => n.enemy.id === enemyHit.enemyId);
       if (enemyHit.interaction === "stomp") {
-        defeatedEnemyIds.add(enemyHit.enemyId);
-        if (en) {
-          en.defeatedUntil = courseTime + 6.5;
-          en.flyTimer = 0;
+        if (en && en.isBoss) {
+          if (en.bossHurtCooldown <= 0 && !en.bossDefeated) {
+            damageBoss(en, player.x, player.y + 0.3, player.z);
+          }
+          player.vy = enemyHit.bounceVy;
+          player.launchLockTimer = 0.28;
+          player.grounded = false;
+          player.jumpsRemaining = 1; // restore double jump on boss bounce!
+          player.flipTimer = 0.36;
+          player.squashY = 1.3;
+          player.squashXZ = 0.8;
+          shakeTrauma = Math.max(shakeTrauma, 0.32);
+          soundFX.playEnemyStomp();
+        } else {
+          defeatedEnemyIds.add(enemyHit.enemyId);
+          if (en) {
+            en.defeatedUntil = courseTime + 6.5;
+            en.flyTimer = 0;
+          }
+          player.vy = enemyHit.bounceVy;
+          player.launchLockTimer = 0.24;
+          player.grounded = false;
+          player.jumpsRemaining = 1; // restore double jump on enemy bounce!
+          player.flipTimer = 0.36;
+          player.squashY = 1.3;
+          player.squashXZ = 0.8;
+          bonusScore += 150;
+          shakeTrauma = Math.max(shakeTrauma, 0.25);
+          spawnParticleBurst(player.x, player.y + 0.2, player.z, 18, "#f4c44e", 6.8, 0.5, 1.05);
+          soundFX.playEnemyStomp();
         }
-        player.vy = enemyHit.bounceVy;
-        player.launchLockTimer = 0.24;
-        player.grounded = false;
-        player.jumpsRemaining = 1; // restore double jump on enemy bounce!
-        player.flipTimer = 0.36;
-        player.squashY = 1.3;
-        player.squashXZ = 0.8;
-        bonusScore += 150;
-        shakeTrauma = Math.max(shakeTrauma, 0.25);
-        spawnParticleBurst(player.x, player.y + 0.2, player.z, 18, "#f4c44e", 6.8, 0.5, 1.05);
-        soundFX.playEnemyStomp();
       } else if (player.hitCooldown <= 0 && !debugInvulnerable) {
         if (player.shieldCharges > 0) {
           player.shieldCharges = Math.max(0, player.shieldCharges - 1);
@@ -6590,11 +6737,42 @@ export function createRunnerEngine(canvas, callbacks = {}) {
 
       if (hitEnemy) {
         const { en, es, dx, dz, dist } = hitEnemy;
+        const fx = dist > 0.05 ? dx / dist : dirX;
+        const fz = dist > 0.05 ? dz / dist : dirZ;
+        if (en.isBoss) {
+          const bossRes = damageBoss(en, es.x, es.y + 0.8, es.z);
+          if (bossRes.defeated) {
+            en.flyTimer = 0.95;
+            en.flyVx = fx * 22;
+            en.flyVy = 11.5;
+            en.flyVz = fz * 22;
+          } else if (bossRes.hit) {
+            player.vx = -fx * 7.5;
+            player.vz = -fz * 7.5;
+            player.vy = Math.max(player.vy, 6.0);
+            player.launchLockTimer = 0.28;
+            player.grounded = false;
+          }
+          soundFX.playEnemySlap();
+          callbacks.onSlapImpact?.({
+            hitEnemy: true,
+            kind: en.enemy.kind,
+            isBoss: true,
+            bossHp: en.bossHp,
+            bossPhase: en.bossPhase,
+            defeated: en.bossDefeated,
+          });
+          return {
+            ok: true,
+            hitEnemy: true,
+            payload: slapEnabled
+              ? { x: player.x, y: player.y, z: player.z, yaw: aimYaw, dirX, dirZ, level: currentLevel }
+              : null,
+          };
+        }
         defeatedEnemyIds.add(en.enemy.id);
         en.defeatedUntil = courseTime + 6.5;
         en.flyTimer = 0.95;
-        const fx = dist > 0.05 ? dx / dist : dirX;
-        const fz = dist > 0.05 ? dz / dist : dirZ;
         en.flyVx = fx * 22;
         en.flyVy = 11.5;
         en.flyVz = fz * 22;
@@ -6862,6 +7040,7 @@ export function createRunnerEngine(canvas, callbacks = {}) {
         bonusScore,
         elapsedSec: Number(runElapsedSec.toFixed(2)),
         autoRun,
+        bossState: getBossState(),
       };
     },
     // Helper for deterministic test verification or quick warp
@@ -7042,6 +7221,8 @@ export function createRunnerEngine(canvas, callbacks = {}) {
       particleGeo.dispose();
       particleMat.dispose();
       particleInst.dispose?.();
+      bossPipGeo.dispose();
+      bossPipMat.dispose();
       roomEnv.dispose?.();
       envRenderTarget.dispose?.();
       envTex.dispose();

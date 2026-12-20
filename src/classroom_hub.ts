@@ -9,7 +9,13 @@ import {
 } from "./german_curriculum";
 import { checkIslandContentPolicy } from "./content_policy";
 import { sanitizePlainText } from "./security";
-import type { ClassroomRoundFinisher, ClassroomRoundState } from "./types";
+import type {
+  ClassroomRoomAnalytics,
+  ClassroomRoundFinisher,
+  ClassroomRoundState,
+  ClassroomTaskAnalyticsEntry,
+  ClassroomTaskAnalyticsReportItem,
+} from "./types";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_ROOMS = 200;
@@ -22,6 +28,9 @@ const MAX_ROUND_DURATION_SEC = 900; // 15 minutes
 const ROUND_COUNTDOWN_MS = 5_000;
 const MIN_FINISH_ELAPSED_SEC = 5;
 const LOUNGE_BONUS_MIN_INTERVAL_MS = 1_500;
+const DEFAULT_CLASS_STAR_GOAL = 30;
+const MAX_DISTRACTOR_KEYS_PER_TASK = 25;
+const MAX_DISTRACTOR_LEN = 120;
 
 export interface ClassroomStudent {
   id: string;
@@ -48,6 +57,10 @@ export interface ClassroomRoom {
   createdAt: number;
   lastActivityAt: number;
   settings?: ClassroomRoomSettings;
+  cooperativeMode?: boolean;
+  classStarsEarned?: number;
+  classStarGoal?: number;
+  taskAnalytics?: Record<string, ClassroomTaskAnalyticsEntry>;
   round: ClassroomRoundState;
   students: Record<string, ClassroomStudent>;
 }
@@ -70,6 +83,9 @@ export interface PublicClassroomSummary {
   title: string;
   createdAt: number;
   slapEnabled: boolean;
+  cooperativeMode: boolean;
+  classStarsEarned: number;
+  classStarGoal: number;
   round: ClassroomRoundState;
   serverNow: number;
   studentCount: number;
@@ -161,6 +177,25 @@ function toPublicStudent(s: ClassroomStudent): PublicClassroomStudent {
   };
 }
 
+function clampClassStarGoal(raw: unknown, fallback = DEFAULT_CLASS_STAR_GOAL): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(10_000, Math.trunc(n)));
+}
+
+function formatDistractorKey(rawAnswer: unknown): string {
+  const rawStr = Array.isArray(rawAnswer)
+    ? rawAnswer
+        .map((part) => (typeof part === "string" ? part.replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ")
+    : typeof rawAnswer === "string"
+      ? rawAnswer.replace(/\s+/g, " ").trim()
+      : "";
+  if (!rawStr) return "(blank)";
+  return rawStr.slice(0, MAX_DISTRACTOR_LEN);
+}
+
 function toPublicRoom(room: ClassroomRoom): PublicClassroomSummary {
   const students = Object.values(room.students)
     .map(toPublicStudent)
@@ -174,6 +209,9 @@ function toPublicRoom(room: ClassroomRoom): PublicClassroomSummary {
     title: room.title,
     createdAt: room.createdAt,
     slapEnabled: room.settings?.slapEnabled !== false,
+    cooperativeMode: room.cooperativeMode !== false,
+    classStarsEarned: Math.max(0, Math.trunc(Number(room.classStarsEarned) || 0)),
+    classStarGoal: clampClassStarGoal(room.classStarGoal, DEFAULT_CLASS_STAR_GOAL),
     round: cloneRoundState(room.round),
     serverNow: Date.now(),
     studentCount: students.length,
@@ -336,6 +374,38 @@ export class ClassroomHub {
               }));
           }
         }
+        const taskAnalytics: Record<string, ClassroomTaskAnalyticsEntry> = {};
+        if (r.taskAnalytics && typeof r.taskAnalytics === "object") {
+          for (const [key, entryRaw] of Object.entries(r.taskAnalytics as Record<string, Record<string, unknown>>)) {
+            if (
+              !entryRaw ||
+              typeof entryRaw !== "object" ||
+              typeof entryRaw.taskId !== "string" ||
+              typeof entryRaw.stationId !== "string"
+            ) {
+              continue;
+            }
+            const wrongCounts: Record<string, number> = {};
+            if (entryRaw.wrongCounts && typeof entryRaw.wrongCounts === "object") {
+              let kept = 0;
+              for (const [wk, wv] of Object.entries(entryRaw.wrongCounts as Record<string, unknown>)) {
+                if (kept >= MAX_DISTRACTOR_KEYS_PER_TASK) break;
+                const count = Math.max(0, Math.trunc(Number(wv) || 0));
+                if (count > 0 && wk.length > 0) {
+                  wrongCounts[wk.slice(0, MAX_DISTRACTOR_LEN)] = count;
+                  kept++;
+                }
+              }
+            }
+            taskAnalytics[key] = {
+              taskId: entryRaw.taskId,
+              stationId: entryRaw.stationId,
+              attempts: Math.max(0, Math.trunc(Number(entryRaw.attempts) || 0)),
+              correctCount: Math.max(0, Math.trunc(Number(entryRaw.correctCount) || 0)),
+              wrongCounts,
+            };
+          }
+        }
         this.rooms.set(r.code, {
           code: r.code,
           title: typeof r.title === "string" ? r.title : `Deutsch-Klasse ${r.code}`,
@@ -343,6 +413,10 @@ export class ClassroomHub {
           createdAt: Number(r.createdAt) || now,
           lastActivityAt: Number(r.lastActivityAt) || now,
           settings: { slapEnabled: r.settings?.slapEnabled !== false },
+          cooperativeMode: r.cooperativeMode !== false,
+          classStarsEarned: Math.max(0, Math.trunc(Number(r.classStarsEarned) || 0)),
+          classStarGoal: clampClassStarGoal(r.classStarGoal, DEFAULT_CLASS_STAR_GOAL),
+          taskAnalytics,
           round,
           students,
         });
@@ -373,7 +447,13 @@ export class ClassroomHub {
 
   public createRoom(
     rawTitle?: unknown,
-    options?: { slapEnabled?: unknown; durationSec?: unknown; roundLevel?: unknown },
+    options?: {
+      slapEnabled?: unknown;
+      durationSec?: unknown;
+      roundLevel?: unknown;
+      cooperativeMode?: unknown;
+      classStarGoal?: unknown;
+    },
   ): {
     room: PublicClassroomSummary;
     hostToken: string;
@@ -389,6 +469,9 @@ export class ClassroomHub {
     const hostToken = nodeCrypto.randomBytes(16).toString("hex");
     const slapEnabled =
       typeof options?.slapEnabled === "boolean" ? options.slapEnabled : true;
+    const cooperativeMode =
+      typeof options?.cooperativeMode === "boolean" ? options.cooperativeMode : true;
+    const classStarGoal = clampClassStarGoal(options?.classStarGoal, DEFAULT_CLASS_STAR_GOAL);
     const round = createInitialRoundState();
     round.durationSec = clampRoundDurationSec(options?.durationSec, DEFAULT_ROUND_DURATION_SEC);
     round.roundLevel = clampRoundLevel(options?.roundLevel, 1);
@@ -400,6 +483,10 @@ export class ClassroomHub {
       createdAt: now,
       lastActivityAt: now,
       settings: { slapEnabled },
+      cooperativeMode,
+      classStarsEarned: 0,
+      classStarGoal,
+      taskAnalytics: {},
       round,
       students: {},
     };
@@ -480,6 +567,98 @@ export class ClassroomHub {
       room: summary,
     });
     return { ok: true, room: summary };
+  }
+
+  public setCooperativeMode(
+    rawCode: unknown,
+    rawHostToken: unknown,
+    enabled: unknown,
+  ):
+    | { ok: true; room: PublicClassroomSummary }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    if (!safeCompareTokens(rawHostToken, room.hostToken)) {
+      return { ok: false, status: 403, error: "Only the classroom host can toggle cooperative mode." };
+    }
+    if (typeof enabled !== "boolean") {
+      return { ok: false, status: 400, error: "Cooperative mode value must be a boolean." };
+    }
+    room.cooperativeMode = enabled;
+    room.lastActivityAt = Date.now();
+    this.saveToDisk();
+
+    const summary = toPublicRoom(room);
+    this.onRoomEvent?.(room.code, {
+      type: "mp_room_settings",
+      roomCode: room.code,
+      slapEnabled: summary.slapEnabled,
+      cooperativeMode: summary.cooperativeMode,
+      classStarsEarned: summary.classStarsEarned,
+      classStarGoal: summary.classStarGoal,
+      room: summary,
+    });
+    return { ok: true, room: summary };
+  }
+
+  public getRoomAnalytics(
+    rawCode: unknown,
+    rawHostToken: unknown,
+  ):
+    | { ok: true; analytics: ClassroomRoomAnalytics }
+    | { ok: false; status: number; error: string } {
+    const code = normalizeClassCode(rawCode);
+    const room = code ? this.rooms.get(code) : undefined;
+    if (!room) {
+      return { ok: false, status: 404, error: "Classroom session not found." };
+    }
+    if (!safeCompareTokens(rawHostToken, room.hostToken)) {
+      return { ok: false, status: 403, error: "Only the classroom host can view room analytics." };
+    }
+    const store = room.taskAnalytics || {};
+    const tasks: ClassroomTaskAnalyticsReportItem[] = Object.values(store).map((entry) => {
+      const attempts = Math.max(0, Math.trunc(Number(entry.attempts) || 0));
+      const correctCount = Math.max(0, Math.trunc(Number(entry.correctCount) || 0));
+      const accuracyPct = attempts > 0 ? Math.round((correctCount / attempts) * 1000) / 10 : 0;
+      let topWrongDistractor: string | null = null;
+      let topWrongCount = 0;
+      for (const [distractor, rawCount] of Object.entries(entry.wrongCounts || {})) {
+        const count = Math.max(0, Math.trunc(Number(rawCount) || 0));
+        if (
+          count > topWrongCount ||
+          (count > 0 && count === topWrongCount && (topWrongDistractor === null || distractor < topWrongDistractor))
+        ) {
+          topWrongDistractor = distractor;
+          topWrongCount = count;
+        }
+      }
+      return {
+        taskId: entry.taskId,
+        stationId: entry.stationId,
+        attempts,
+        correctCount,
+        accuracyPct,
+        topWrongDistractor,
+        topWrongCount,
+      };
+    });
+    tasks.sort((a, b) => {
+      if (a.accuracyPct !== b.accuracyPct) return a.accuracyPct - b.accuracyPct;
+      if (b.attempts !== a.attempts) return b.attempts - a.attempts;
+      if (a.stationId !== b.stationId) return a.stationId.localeCompare(b.stationId);
+      return a.taskId.localeCompare(b.taskId);
+    });
+    return {
+      ok: true,
+      analytics: {
+        code: room.code,
+        generatedAt: Date.now(),
+        tasks,
+      },
+    };
   }
 
   public updateRoundConfig(
@@ -700,6 +879,7 @@ export class ClassroomHub {
       finishedAt: now,
     };
     room.round.finishers.push(finisher);
+    room.classStarsEarned = Math.max(0, Math.trunc(Number(room.classStarsEarned) || 0)) + stars;
     student.lastActiveAt = now;
     room.lastActivityAt = now;
     this.saveToDisk();
@@ -754,6 +934,7 @@ export class ClassroomHub {
     student.totalScore = computeStudentTotalScore(student);
     student.lastActiveAt = now;
     room.lastActivityAt = now;
+    room.classStarsEarned = Math.max(0, Math.trunc(Number(room.classStarsEarned) || 0)) + 1;
 
     const finisher = room.round.finishers.find((f) => f.studentId === student.id);
     if (finisher) {
@@ -1014,6 +1195,37 @@ export class ClassroomHub {
     const now = Date.now();
     student.lastActiveAt = now;
     room.lastActivityAt = now;
+
+    if (!room.taskAnalytics) {
+      room.taskAnalytics = {};
+    }
+    const submittedAnswers = params.answers || {};
+    for (const item of evaluation.results) {
+      const key = `${station.id}::${item.taskId}`;
+      let entry = room.taskAnalytics[key];
+      if (!entry) {
+        entry = {
+          taskId: item.taskId,
+          stationId: station.id,
+          attempts: 0,
+          correctCount: 0,
+          wrongCounts: {},
+        };
+        room.taskAnalytics[key] = entry;
+      }
+      entry.attempts += 1;
+      if (item.correct) {
+        entry.correctCount += 1;
+      } else {
+        const distractor = formatDistractorKey(submittedAnswers[item.taskId]);
+        if (
+          Object.prototype.hasOwnProperty.call(entry.wrongCounts, distractor) ||
+          Object.keys(entry.wrongCounts).length < MAX_DISTRACTOR_KEYS_PER_TASK
+        ) {
+          entry.wrongCounts[distractor] = (entry.wrongCounts[distractor] || 0) + 1;
+        }
+      }
+    }
 
     let unlockedNextLevel = false;
     if (evaluation.passed) {

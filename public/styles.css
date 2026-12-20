@@ -3640,3 +3640,167 @@ body.is-debug-freefly[data-state="title"] #title-overlay {
   border-color: #ff7043;
   color: #16181c;
 }
+
+/* Wave 4: Boss HP Bar Overlay (top-center below HUD) */
+.boss-hud-bar {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, calc(100% - 28px));
+  padding: 9px 14px 10px;
+  border-radius: 14px;
+  background: rgba(24, 18, 22, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1.5px solid rgba(248, 113, 113, 0.55);
+  box-shadow: 0 10px 28px rgba(15, 10, 14, 0.34);
+  color: #fff7f5;
+  z-index: 24;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.boss-hud-bar[hidden] {
+  display: none !important;
+}
+
+body.has-host-bar .boss-hud-bar {
+  top: calc(env(safe-area-inset-top, 0px) + 114px);
+}
+
+.boss-hud-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.boss-hud-name {
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: #fecaca;
+}
+
+.boss-hud-phase {
+  font-size: 0.76rem;
+  font-weight: 760;
+  color: #fbbf24;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.boss-hud-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+  height: 10px;
+}
+
+.boss-hp-pip {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  transition: background-color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
+}
+
+.boss-hp-pip.is-filled {
+  background: linear-gradient(90deg, #ef4444 0%, #f59e0b 100%);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.55);
+}
+
+.boss-hp-pip.is-empty {
+  background: rgba(255, 255, 255, 0.16);
+  opacity: 0.65;
+}
+
+/* Wave 4: Touch Controls Mode Button inside HUD Settings Menu */
+.hud-touch-mode-btn {
+  border-top: 1px solid rgba(22, 27, 24, 0.08);
+  margin-top: 2px;
+  padding-top: 9px;
+  font-weight: 720;
+}
+
+/* Wave 4: Teacher Analytics / Misconception Heatmap inside Host View */
+.cl-analytics-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(244, 247, 245, 0.92);
+  border: 1px solid rgba(22, 27, 24, 0.12);
+}
+
+.cl-analytics-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cl-analytics-toggle,
+.cl-analytics-refresh {
+  min-height: 40px;
+  font-size: 0.84rem;
+}
+
+.cl-analytics-empty {
+  font-size: 0.84rem;
+  color: rgba(22, 27, 24, 0.68);
+  padding: 6px 2px;
+}
+
+.cl-analytics-table-wrap {
+  max-height: 210px;
+  overflow-y: auto;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cl-analytics-table {
+  font-size: 0.8rem;
+}
+
+.cl-hm-task {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.76rem;
+  white-space: nowrap;
+}
+
+.cl-hm-wrong {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-hm-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 760;
+  font-size: 0.75rem;
+}
+
+.cl-hm-badge.is-good {
+  background: rgba(44, 122, 75, 0.16);
+  color: #1d5e37;
+}
+
+.cl-hm-badge.is-warn {
+  background: rgba(212, 154, 26, 0.22);
+  color: #8a5c00;
+}
+
+.cl-hm-badge.is-bad {
+  background: rgba(220, 38, 38, 0.16);
+  color: #991b1b;
+}
+

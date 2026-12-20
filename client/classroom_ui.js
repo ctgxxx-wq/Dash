@@ -129,6 +129,10 @@ export function createClassroomController({
   let copiedLinkActive = false;
   let roomRefreshTimer = null;
   let lastClassroomDialogHtml = "";
+  let analyticsOpen = false;
+  let analyticsLoading = false;
+  let analyticsData = null;
+  let analyticsError = "";
 
   // Scrub any legacy pre-upgrade session containing tokens in localStorage
   if (savedDraft && ("hostToken" in savedDraft || "studentToken" in savedDraft || "room" in savedDraft)) {
@@ -408,6 +412,24 @@ export function createClassroomController({
             }
           </div>
 
+          <div class="cl-setting-bar">
+            <div>
+              <div class="cl-setting-title">Kooperativ-Modus / Arcade</div>
+              <div class="cl-setting-sub">
+                ${escapeHtml(
+                  room.cooperativeMode !== false
+                    ? `Boosts für das Team${typeof room.classStarGoal === "number" ? ` · ${room.classStarsEarned || 0}/${room.classStarGoal} ★` : ""}`
+                    : "Arcade-Chaos aktiv (Störer & Streiche)",
+                )}
+              </div>
+            </div>
+            ${
+              hosting
+                ? `<button type="button" class="cl-toggle-pill ${room.cooperativeMode !== false ? "is-on" : ""}" data-cl-toggle-cooperative aria-pressed="${room.cooperativeMode !== false ? "true" : "false"}">${escapeHtml(room.cooperativeMode !== false ? "Kooperativ" : "Arcade")}</button>`
+                : `<span class="cl-setting-badge ${room.cooperativeMode !== false ? "is-on" : ""}">${escapeHtml(room.cooperativeMode !== false ? "Kooperativ" : "Arcade")}</span>`
+            }
+          </div>
+
           ${
             hosting
               ? (() => {
@@ -428,6 +450,55 @@ export function createClassroomController({
                         : round.phase === "ended"
                           ? t("roundPhaseEnded")
                           : t("roundPhaseLobby");
+                  const rawTasks = Array.isArray(analyticsData?.tasks)
+                    ? analyticsData.tasks
+                    : Array.isArray(analyticsData)
+                      ? analyticsData
+                      : [];
+                  const analyticsRowsHtml = rawTasks
+                    .slice(0, 12)
+                    .map((row) => {
+                      const attempts = Math.max(0, Number(row.attempts) || 0);
+                      const acc =
+                        typeof row.accuracyPct === "number"
+                          ? Math.round(row.accuracyPct)
+                          : typeof row.accuracy === "number"
+                            ? Math.round(row.accuracy)
+                            : attempts > 0
+                              ? Math.round(((Number(row.correctCount) || 0) / attempts) * 100)
+                              : 0;
+                      const heatCls = acc >= 80 ? "is-good" : acc >= 55 ? "is-warn" : "is-bad";
+                      const topWrong = row.topWrongAnswer || row.topDistractor || row.topWrong || "—";
+                      const label = row.taskId || row.stationId || "Task";
+                      return `
+                        <tr>
+                          <td class="cl-hm-task">${escapeHtml(label)}</td>
+                          <td class="tabular-nums">${attempts}</td>
+                          <td><span class="cl-hm-badge ${heatCls} tabular-nums">${acc}%</span></td>
+                          <td class="cl-hm-wrong">${escapeHtml(String(topWrong))}</td>
+                        </tr>
+                      `;
+                    })
+                    .join("");
+                  const analyticsBodyHtml = analyticsLoading
+                    ? `<div class="cl-analytics-empty">Lade Analyse…</div>`
+                    : analyticsError
+                      ? `<div class="cl-analytics-empty">${escapeHtml(analyticsError)}</div>`
+                      : rawTasks.length > 0
+                        ? `<div class="cl-table-wrap cl-analytics-table-wrap">
+                            <table class="cl-table cl-analytics-table">
+                              <thead>
+                                <tr>
+                                  <th>Aufgabe</th>
+                                  <th>Vers.</th>
+                                  <th>Quote</th>
+                                  <th>Häufigster Fehler</th>
+                                </tr>
+                              </thead>
+                              <tbody>${analyticsRowsHtml}</tbody>
+                            </table>
+                          </div>`
+                        : `<div class="cl-analytics-empty">Noch keine Antwortdaten vorhanden.</div>`;
                   return `
                     <div class="cl-round-panel">
                       <div class="cl-round-panel-head">
@@ -459,6 +530,20 @@ export function createClassroomController({
                             : ""
                         }
                       </div>
+                    </div>
+
+                    <div class="cl-analytics-panel">
+                      <div class="cl-analytics-head">
+                        <button type="button" class="cl-btn cl-btn-secondary cl-analytics-toggle" data-cl-toggle-analytics aria-expanded="${analyticsOpen ? "true" : "false"}">
+                          ${analyticsOpen ? "Fehler-Heatmap ausblenden" : "Fehler-Heatmap anzeigen"}
+                        </button>
+                        ${
+                          analyticsOpen
+                            ? `<button type="button" class="cl-btn cl-btn-ghost cl-analytics-refresh" data-cl-refresh-analytics>${escapeHtml(t("clRefresh"))}</button>`
+                            : ""
+                        }
+                      </div>
+                      ${analyticsOpen ? analyticsBodyHtml : ""}
                     </div>
                   `;
                 })()
@@ -1075,6 +1160,97 @@ export function createClassroomController({
     }
   }
 
+  async function toggleHostCooperativeSetting() {
+    if (!isHostingRoom() || !activeRoom?.code) return null;
+    const nextCoop = activeRoom.cooperativeMode === false;
+    try {
+      const headers = buildHeaders({
+        "content-type": "application/json",
+        "x-meadow-client": "1",
+      });
+      if (hostToken) {
+        headers.Authorization = `Bearer ${hostToken}`;
+      }
+      const res = await fetch("/api/classroom/cooperative", {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: JSON.stringify({
+          code: activeRoom.code,
+          cooperativeMode: nextCoop,
+          enabled: nextCoop,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.ok) {
+        onShowToast?.(data?.error || t("clSettingsFailed"));
+        return null;
+      }
+      if (data.room) {
+        activeRoom = data.room;
+      } else {
+        activeRoom = { ...activeRoom, cooperativeMode: nextCoop };
+      }
+      persistUiDraft();
+      onRoomSettingsChanged?.({
+        slapEnabled: activeRoom.slapEnabled !== false,
+        cooperativeMode: activeRoom.cooperativeMode !== false,
+        room: activeRoom,
+      });
+      onShowToast?.(
+        activeRoom.cooperativeMode !== false
+          ? "Kooperativ-Modus aktiviert"
+          : "Arcade-Chaos-Modus aktiviert",
+      );
+      if (classroomDialogEl?.open) renderClassroomDialog(true);
+      return activeRoom;
+    } catch {
+      onShowToast?.(t("clSettingsFailed"));
+      return null;
+    }
+  }
+
+  async function fetchHostAnalytics() {
+    if (!isHostingRoom() || !activeRoom?.code) return null;
+    analyticsLoading = true;
+    analyticsError = "";
+    if (classroomDialogEl?.open) renderClassroomDialog(true);
+    try {
+      const headers = buildHeaders({ "x-meadow-client": "1" });
+      if (hostToken) {
+        headers.Authorization = `Bearer ${hostToken}`;
+      }
+      const res = await fetch(
+        `/api/classroom/analytics?code=${encodeURIComponent(activeRoom.code)}`,
+        {
+          credentials: "same-origin",
+          headers,
+        },
+      );
+      if (!res.ok) {
+        analyticsData = null;
+        analyticsError = res.status === 404 ? "Analyse noch nicht verfügbar." : "Analyse konnte nicht geladen werden.";
+        return null;
+      }
+      const data = await res.json().catch(() => null);
+      if (!data || data.ok === false) {
+        analyticsData = null;
+        analyticsError = data?.error || "Keine Analysedaten verfügbar.";
+        return null;
+      }
+      analyticsData = data.analytics || data;
+      analyticsError = "";
+      return analyticsData;
+    } catch {
+      analyticsData = null;
+      analyticsError = "Analyse derzeit nicht erreichbar.";
+      return null;
+    } finally {
+      analyticsLoading = false;
+      if (classroomDialogEl?.open) renderClassroomDialog(true);
+    }
+  }
+
   async function controlRound(action, opts = {}) {
     if (!isHostingRoom() || !activeRoom?.code) return { ok: false };
     try {
@@ -1622,6 +1798,23 @@ export function createClassroomController({
     }
     if (target.closest("[data-cl-toggle-slap]")) {
       void toggleHostSlapSetting();
+      return;
+    }
+    if (target.closest("[data-cl-toggle-cooperative]")) {
+      void toggleHostCooperativeSetting();
+      return;
+    }
+    if (target.closest("[data-cl-toggle-analytics]")) {
+      analyticsOpen = !analyticsOpen;
+      if (analyticsOpen) {
+        void fetchHostAnalytics();
+      } else {
+        renderClassroomDialog(true);
+      }
+      return;
+    }
+    if (target.closest("[data-cl-refresh-analytics]")) {
+      void fetchHostAnalytics();
       return;
     }
     if (target.closest("[data-cl-round-start]")) {

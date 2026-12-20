@@ -182,3 +182,156 @@ export function checkMathQuizAnswer(question: MathQuizQuestion | null | undefine
   if (!question || typeof question.correctAnswer !== "number") return false;
   return Number(chosen) === question.correctAnswer;
 }
+
+export type MathChallengeMode = "arithmetic" | "physics" | "estimate";
+
+export interface ArithmeticMathChallenge extends MathQuizQuestion {
+  mode: "arithmetic";
+}
+
+export interface PhysicsMathChallenge extends MathQuizQuestion {
+  mode: "physics";
+  promptDe: string;
+  unit: string;
+}
+
+export interface EstimateMathChallenge {
+  id: string;
+  mode: "estimate";
+  min: number;
+  max: number;
+  target: number;
+  tolerance: number;
+  promptDe: string;
+  hintDe: string;
+}
+
+export type MathChallenge =
+  | ArithmeticMathChallenge
+  | PhysicsMathChallenge
+  | EstimateMathChallenge;
+
+function makeChallengeId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function generateMathChallenge(
+  level = 1,
+  mode: MathChallengeMode = "arithmetic",
+): MathChallenge {
+  const lvl = Math.max(1, Math.min(7, Math.trunc(Number.isFinite(level) ? level : 1)));
+
+  if (mode === "physics") {
+    const roll = Math.random();
+    let prompt = "";
+    let promptDe = "";
+    let correctAnswer = 0;
+    let hint = "";
+    let hintDe = "";
+    let unit = "m";
+
+    if (roll < 0.34) {
+      const speed = randInt(lvl <= 2 ? 4 : 5, lvl <= 2 ? 8 : 12);
+      const seconds = randInt(lvl <= 3 ? 3 : 4, lvl <= 4 ? 7 : 10);
+      correctAnswer = speed * seconds;
+      unit = "m";
+      prompt = `You sprint at ${speed} m/s for ${seconds} s. How many meters do you cover?`;
+      promptDe = `Du sprintest ${seconds} s lang mit ${speed} m/s. Wie viele Meter schaffst du?`;
+      hint = `Distance = speed × time (${speed} × ${seconds}).`;
+      hintDe = `Strecke = Tempo × Zeit (${speed} × ${seconds}).`;
+    } else if (roll < 0.67) {
+      const pads = randInt(2, lvl <= 2 ? 4 : 6);
+      const jumpDist = randInt(lvl <= 2 ? 5 : 6, lvl <= 4 ? 10 : 14);
+      const bonus = lvl >= 4 ? randInt(2, 8) : 0;
+      correctAnswer = pads * jumpDist + bonus;
+      unit = "m";
+      if (bonus > 0) {
+        prompt = `${pads} jump pads each launch you ${jumpDist} m, plus a ${bonus} m slide. Total distance?`;
+        promptDe = `${pads} Sprungfelder werfen dich je ${jumpDist} m weit, plus ${bonus} m Rutschen. Gesamtstrecke?`;
+        hint = `Multiply (${pads} × ${jumpDist}), then add ${bonus}.`;
+        hintDe = `Erst multiplizieren (${pads} × ${jumpDist}), dann ${bonus} addieren.`;
+      } else {
+        prompt = `${pads} jump pads each launch you ${jumpDist} m forward. Total distance?`;
+        promptDe = `${pads} Sprungfelder werfen dich jeweils ${jumpDist} m weit. Gesamtstrecke?`;
+        hint = `Multiply pads × distance (${pads} × ${jumpDist}).`;
+        hintDe = `Anzahl × Weite rechnen (${pads} × ${jumpDist}).`;
+      }
+    } else {
+      const segments = randInt(lvl <= 2 ? 3 : 4, lvl <= 4 ? 6 : 9);
+      const gap = randInt(lvl <= 2 ? 8 : 12, lvl <= 4 ? 18 : 25);
+      correctAnswer = segments * gap;
+      unit = "m";
+      prompt = `A course has ${segments} equal sections of ${gap} m between checkpoints. How long is it?`;
+      promptDe = `Ein Parcours hat ${segments} gleich lange Abschnitte à ${gap} m zwischen Checkpoints. Wie lang ist er?`;
+      hint = `Total = sections × spacing (${segments} × ${gap}).`;
+      hintDe = `Gesamtlänge = Abschnitte × Abstand (${segments} × ${gap}).`;
+    }
+
+    return {
+      id: makeChallengeId("phys"),
+      mode: "physics",
+      prompt,
+      promptDe,
+      unit,
+      options: buildPlausibleOptions(correctAnswer),
+      correctAnswer,
+      hint,
+      hintDe,
+    };
+  }
+
+  if (mode === "estimate") {
+    let min = 0;
+    let max = 100;
+    let target = 50;
+    let tolerance = 10;
+    let promptDe = "";
+    let hintDe = "";
+
+    if (lvl <= 2) {
+      min = 0;
+      max = 100;
+      const a = randInt(15, 55);
+      const b = randInt(10, 35);
+      target = a + b;
+      tolerance = 10;
+      promptDe = `Schätze auf dem Zahlenstrahl: ${a} + ${b}`;
+      hintDe = "Orientiere dich an der Mitte (50) und runde zuerst auf Zehner.";
+    } else if (lvl <= 4) {
+      min = 0;
+      max = 200;
+      const a = randInt(6, 14);
+      const b = randInt(7, 12);
+      target = a * b;
+      tolerance = 16;
+      promptDe = `Wo liegt ungefähr ${a} × ${b} auf dem Zahlenstrahl?`;
+      hintDe = `Vergleiche mit 10 × ${b} = ${10 * b}.`;
+    } else {
+      min = 0;
+      max = 500;
+      const a = randInt(12, 24);
+      const b = randInt(11, 18);
+      target = a * b;
+      tolerance = 30;
+      promptDe = `Schätze die Strecke: ${a} m/s × ${b} s`;
+      hintDe = `Rechne grob ${Math.round(a / 5) * 5} × ${b} oder ${a} × 10 + Rest.`;
+    }
+
+    return {
+      id: makeChallengeId("est"),
+      mode: "estimate",
+      min,
+      max,
+      target,
+      tolerance,
+      promptDe,
+      hintDe,
+    };
+  }
+
+  return {
+    ...generateMathQuizQuestion(lvl),
+    mode: "arithmetic",
+  };
+}
+

@@ -359,6 +359,21 @@ let hostDraftDurationMin = 7;
 let hostDraftRoundLevel = 1;
 let resultsViewMode = "solo"; // "solo" | "podium" | "own_mid_round"
 
+// Wave 4 HUD & iPad ergonomics state
+const TOUCH_MODE_STORAGE_KEY = "geminisland_touch_controls_mode_v1";
+let touchControlsMode = (() => {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(TOUCH_MODE_STORAGE_KEY) : null;
+    if (raw === "touch" || raw === "keyboard" || raw === "auto") return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return "auto";
+})();
+let joyAutoSprinting = false;
+let bossHudBarEl = null;
+let touchModeBtnEl = null;
+
 const SPECTATOR_POWERS = [
   { kind: "boost", cost: 30, tone: "buff", icon: "⚡", labelKey: "powerBoost" },
   { kind: "shield", cost: 40, tone: "buff", icon: "🛡️", labelKey: "powerShield" },
@@ -465,13 +480,116 @@ function setUiState(nextState) {
   }
   syncHostRoundBar();
   syncMobileControlsVisibility();
+  if (nextState !== "playing") syncBossHudBar(null);
 }
 
 function isTouchOrMobileViewport() {
+  if (touchControlsMode === "touch") return true;
+  if (touchControlsMode === "keyboard") return false;
   if (sawTouchInput) return true;
   if (window.matchMedia?.("(pointer: coarse)")?.matches) return true;
   if ((navigator.maxTouchPoints || 0) > 0 && window.innerWidth <= 1180) return true;
   return window.innerWidth <= 820;
+}
+
+function formatBossDisplayName(nameKey) {
+  if (!nameKey) return t("worldBossTag") || "Boss";
+  const translated = t(nameKey);
+  if (translated && translated !== nameKey) return translated;
+  return String(nameKey)
+    .replace(/^world_/, "")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function ensureBossHudBar() {
+  if (bossHudBarEl) return bossHudBarEl;
+  const el = document.createElement("div");
+  el.id = "boss-hud-bar";
+  el.className = "boss-hud-bar";
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  el.hidden = true;
+  document.body.appendChild(el);
+  bossHudBarEl = el;
+  return el;
+}
+
+function syncBossHudBar(bossState) {
+  if (!bossState || !bossState.active || uiState !== "playing") {
+    if (bossHudBarEl) bossHudBarEl.hidden = true;
+    return;
+  }
+  const el = ensureBossHudBar();
+  const maxHp = Math.max(1, Math.trunc(Number(bossState.maxHp) || 3));
+  const hp = Math.max(0, Math.min(maxHp, Math.trunc(Number(bossState.hp) || 0)));
+  const phase = Math.max(1, Math.min(3, Math.trunc(Number(bossState.phase) || 1)));
+  const name = formatBossDisplayName(bossState.nameKey);
+  const phaseLabel = getLang() === "de" ? `Phase ${phase}/3` : `Phase ${phase}/3`;
+  const pipsHtml = Array.from({ length: maxHp }, (_, i) => {
+    const filled = i < hp;
+    return `<span class="boss-hp-pip ${filled ? "is-filled" : "is-empty"}" aria-hidden="true"></span>`;
+  }).join("");
+  el.innerHTML = `
+    <div class="boss-hud-top">
+      <span class="boss-hud-name">${escapeHtml(name)}</span>
+      <span class="boss-hud-phase tabular-nums">${escapeHtml(phaseLabel)}</span>
+    </div>
+    <div class="boss-hud-track" aria-label="${escapeHtml(`${name} ${hp}/${maxHp}`)}">
+      ${pipsHtml}
+    </div>
+  `;
+  el.hidden = false;
+}
+
+function getTouchModeLabel() {
+  const de = getLang() === "de";
+  const valLabel =
+    touchControlsMode === "touch"
+      ? "Touch"
+      : touchControlsMode === "keyboard"
+        ? de
+          ? "Tastatur"
+          : "Keyboard"
+        : "Auto";
+  return de ? `Steuerung: ${valLabel}` : `Controls: ${valLabel}`;
+}
+
+function syncTouchModeSettingsItem() {
+  if (!hudSettingsMenu) return;
+  if (!touchModeBtnEl) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "hud-touch-mode-btn";
+    btn.className = "hud-menu-item hud-touch-mode-btn";
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      touchControlsMode =
+        touchControlsMode === "auto"
+          ? "touch"
+          : touchControlsMode === "touch"
+            ? "keyboard"
+            : "auto";
+      try {
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem(TOUCH_MODE_STORAGE_KEY, touchControlsMode);
+        }
+      } catch {
+        // ignore storage errors
+      }
+      syncTouchModeSettingsItem();
+      syncMobileControlsVisibility();
+      if (!isTouchOrMobileViewport() && joyAutoSprinting) {
+        joyAutoSprinting = false;
+        if (sprintPointerId === null) engine.setMobileSprint(false);
+      }
+      showToast(getTouchModeLabel(), 1500);
+    });
+    hudSettingsMenu.appendChild(btn);
+    touchModeBtnEl = btn;
+  }
+  touchModeBtnEl.textContent = getTouchModeLabel();
+  touchModeBtnEl.setAttribute("data-mode", touchControlsMode);
 }
 
 function syncMobileControlsVisibility() {
@@ -1041,15 +1159,29 @@ function getRoundRemainingSec() {
 
 function nextLoungeBlitzQuestion() {
   loungeBlitzCount += 1;
+  const targetLvl = Math.max(
+    1,
+    Math.min(7, Number(currentRoundState?.roundLevel || selectedLevel || 1)),
+  );
   const preferGerman = loungeBlitzCount % 2 === 1 && stations.length > 0;
   if (preferGerman) {
-    const choicePool = [];
-    for (const st of stations) {
-      for (const task of st.tasks || []) {
-        if (task.kind === "choice" && Array.isArray(task.options) && task.options.length >= 2) {
-          choicePool.push({ station: st, task });
+    const buildChoicePool = (list) => {
+      const pool = [];
+      for (const st of list) {
+        for (const task of st.tasks || []) {
+          if (task.kind === "choice" && Array.isArray(task.options) && task.options.length >= 2) {
+            pool.push({ station: st, task });
+          }
         }
       }
+      return pool;
+    };
+    const scopedStations = stations.filter(
+      (s) => s.level >= targetLvl - 1 && s.level <= targetLvl + 1,
+    );
+    let choicePool = buildChoicePool(scopedStations);
+    if (choicePool.length === 0) {
+      choicePool = buildChoicePool(stations);
     }
     if (choicePool.length > 0) {
       const pick = choicePool[Math.floor(Math.random() * choicePool.length)];
@@ -1059,16 +1191,20 @@ function nextLoungeBlitzQuestion() {
         options: pick.task.options,
         stationId: pick.station.id,
         taskId: pick.task.id,
+        explanationDe: pick.task.explanationDe || pick.task.promptHintDe || "",
+        explanationEn: pick.task.explanation || pick.task.promptHint || pick.task.explanationDe || "",
       };
       return;
     }
   }
-  const mathQ = generateMathQuizQuestion(currentRoundState?.roundLevel || selectedLevel || 1);
+  const mathQ = generateMathQuizQuestion(targetLvl);
   loungeBlitzItem = {
     kind: "math",
     prompt: mathQ.prompt,
     options: mathQ.options.map((v) => String(v)),
     mathQuestion: mathQ,
+    explanationDe: mathQ.hintDe || mathQ.hint || "",
+    explanationEn: mathQ.hint || mathQ.hintDe || "",
   };
 }
 
@@ -1279,17 +1415,20 @@ function renderSpectatorLoungeDock() {
 
 async function handleLoungeBlitzAnswer(chosen) {
   if (!loungeBlitzItem || loungeBlitzBusy) return;
+  const currentItem = loungeBlitzItem;
   loungeBlitzBusy = true;
   let isCorrect = false;
-  if (loungeBlitzItem.kind === "math" && loungeBlitzItem.mathQuestion) {
-    isCorrect = checkMathQuizAnswer(loungeBlitzItem.mathQuestion, Number(chosen));
-  } else if (loungeBlitzItem.kind === "de" && loungeBlitzItem.stationId && loungeBlitzItem.taskId) {
+  let serverExpl = "";
+  if (currentItem.kind === "math" && currentItem.mathQuestion) {
+    isCorrect = checkMathQuizAnswer(currentItem.mathQuestion, Number(chosen));
+  } else if (currentItem.kind === "de" && currentItem.stationId && currentItem.taskId) {
     const res = await classroomCtrl.checkSingleTask(
-      loungeBlitzItem.stationId,
-      loungeBlitzItem.taskId,
+      currentItem.stationId,
+      currentItem.taskId,
       chosen,
     );
     isCorrect = Boolean(res?.ok && res.correct);
+    serverExpl = pickLang(res?.explanationDe || res?.explanation, res?.explanation || res?.explanationDe) || "";
   }
   loungeBlitzBusy = false;
 
@@ -1303,7 +1442,18 @@ async function handleLoungeBlitzAnswer(chosen) {
     }
   } else {
     soundFX.playWrong();
-    loungeFeedback = { pass: false, text: t("specBlitzWrong") };
+    const rawExpl =
+      serverExpl ||
+      pickLang(
+        currentItem.explanationDe || currentItem.explanationEn,
+        currentItem.explanationEn || currentItem.explanationDe,
+      ) ||
+      "";
+    const shortExpl = rawExpl.replace(/\s+/g, " ").trim().slice(0, 110);
+    loungeFeedback = {
+      pass: false,
+      text: shortExpl ? `${t("specBlitzWrong")} · ${shortExpl}` : t("specBlitzWrong"),
+    };
   }
   nextLoungeBlitzQuestion();
   renderSpectatorLoungeDock();
@@ -2446,6 +2596,7 @@ const engine = createRunnerEngine(worldCanvas, {
     }
     syncSlapUi(info.slapEnabled !== false, info.slapCooldownFrac || 0);
     syncStaminaUi(info.stamina, info.staminaOvercharge, info.sprinting);
+    syncBossHudBar(info.bossState);
   },
   onReachQuestionGate(gate) {
     openQuestionGate(gate);
@@ -2567,7 +2718,12 @@ const engine = createRunnerEngine(worldCanvas, {
   onClimbZoneChange(zone) {
     if (uiState !== "playing") return;
     if (zone) {
-      showToast(t("toastClimbEnter"), 3200);
+      const msg = isTouchOrMobileViewport()
+        ? getLang() === "de"
+          ? "2D-Kletterturm! Links / Rechts + SPRUNG"
+          : "2D Climb Tower! Left / Right + JUMP"
+        : t("toastClimbEnter");
+      showToast(msg, 3200);
     } else {
       showToast(t("toastClimbExit"), 2000);
     }
@@ -2904,12 +3060,13 @@ debugSkinToggleBtn?.addEventListener("click", handleSetsnaSkinToggle);
 
 hudSettingsBtn?.addEventListener("click", (e) => {
   e.stopPropagation();
+  syncTouchModeSettingsItem();
   setHudSettingsOpen(!hudSettingsOpen);
 });
 
 hudSettingsMenu?.addEventListener("click", (e) => {
   const item = e.target instanceof Element ? e.target.closest(".hud-menu-item") : null;
-  if (item && item.id !== "mute-btn") {
+  if (item && item.id !== "mute-btn" && item.id !== "hud-touch-mode-btn") {
     closeHudSettingsMenu();
   }
 });
@@ -3502,6 +3659,10 @@ function resetJoystick() {
   walkJoyDown?.classList.remove("is-lit");
   walkJoyLeft?.classList.remove("is-lit");
   walkJoyRight?.classList.remove("is-lit");
+  if (joyAutoSprinting) {
+    joyAutoSprinting = false;
+    if (sprintPointerId === null) engine.setMobileSprint(false);
+  }
   engine.setJoystickInput(0, 0);
 }
 
@@ -3531,6 +3692,11 @@ function updateJoystickFromPoint(clientX, clientY) {
   walkJoyDown?.classList.toggle("is-lit", fwd < -0.25);
   walkJoyLeft?.classList.toggle("is-lit", right < -0.25);
   walkJoyRight?.classList.toggle("is-lit", right > 0.25);
+  const wantAutoSprint = uiState === "playing" && isTouchOrMobileViewport() && mag > 0.82;
+  if (wantAutoSprint !== joyAutoSprinting) {
+    joyAutoSprinting = wantAutoSprint;
+    engine.setMobileSprint(joyAutoSprinting || sprintPointerId !== null);
+  }
   engine.setJoystickInput(right, fwd);
 }
 
@@ -3593,7 +3759,7 @@ const stopMobileSprint = (e) => {
     e.stopPropagation();
   }
   sprintPointerId = null;
-  engine.setMobileSprint(false);
+  engine.setMobileSprint(joyAutoSprinting);
 };
 
 mobileSprintBtn?.addEventListener("pointerdown", (e) => {
